@@ -1,0 +1,12 @@
+[Unit]
+Description=COSMIC AC + Wi-Fi Aware Refresh Rate Switcher (0% Idle CPU)
+After=graphical-session.target NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/cosmic-auto-refresh --watch
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

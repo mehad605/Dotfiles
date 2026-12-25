@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""
+Event-driven AC + Wi-Fi aware refresh-rate switcher for COSMIC (cosmic-randr).
+- Battery -> low_hz (60 Hz)
+- AC + connected to any SSID in `low_power_ssids` -> low_hz (60 Hz)
+- AC + any other Wi-Fi (e.g. office) -> high_hz (144 Hz)
+Uses blocking event monitors (upower --monitor & nmcli monitor): 0.0% idle CPU.
+"""
+
+import argparse
+import json
+import os
+import re
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+CONFIG_PATH = Path.home() / ".config/cosmic-refresh/config.json"
+
+
+def load_cfg() -> dict:
+    defaults = {
+        "output": "eDP-1",
+        "width": 1920,
+        "height": 1080,
+        "high_hz": 144,
+        "low_hz": 60,
+        "low_power_ssids": [],
+    }
+    try:
+        if CONFIG_PATH.exists():
+            defaults.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    return defaults
+
+
+def save_cfg(cfg: dict) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+def is_on_ac() -> bool:
+    for ps in Path("/sys/class/power_supply").glob("*"):
+        try:
+            if (ps / "type").read_text().strip() == "Mains":
+                return (ps / "online").read_text().strip() == "1"
+        except OSError:
+            continue
+    return True
+
+
+def get_active_ssid() -> Optional[str]:
+    try:
+        out = subprocess.check_output(
+            ["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        for line in out.splitlines():
+            if line.startswith("yes:"):
+                ssid = line[4:].strip()
+                if ssid:
+                    return ssid
+    except Exception:
+        pass
+    return None
+
+
+def get_current_hz(output: str) -> Optional[int]:
+    try:
+        raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True)
+        out = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        in_out = False
+        for line in out.splitlines():
+            if line and not line.startswith(" "):
+                in_out = line.startswith(f"{output} ")
+            elif in_out and "(current)" in line:
+                m = re.search(r"@\s*([\d.]+)\s*Hz", line)
+                if m:
+                    return int(round(float(m.group(1))))
+    except Exception:
+        pass
+    return None
+
+
+def set_hz(cfg: dict, target_hz: int, verbose: bool = False) -> bool:
+    cur = get_current_hz(cfg["output"])
+    if cur == target_hz:
+        if verbose:
+            print(f"{cfg['output']} already at {target_hz} Hz")
+        return True
+    res = subprocess.run(
+        [
+            "cosmic-randr",
+            "mode",
+            cfg["output"],
+            str(cfg["width"]),
+            str(cfg["height"]),
+            "--refresh",
+            str(target_hz),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if verbose:
+        print(f"Switched {cfg['output']} {cur} Hz -> {target_hz} Hz (rc={res.returncode})")
+    return res.returncode == 0
+
+
+def evaluate_and_apply(verbose: bool = False) -> int:
+    cfg = load_cfg()
+    ac = is_on_ac()
+    ssid = get_active_ssid()
+    low_ssids = set(cfg.get("low_power_ssids", []))
+
+    if not ac:
+        target = int(cfg["low_hz"])
+        reason = "on battery"
+    elif ssid and ssid in low_ssids:
+        target = int(cfg["low_hz"])
+        reason = f"on low-power Wi-Fi ({ssid})"
+    else:
+        target = int(cfg["high_hz"])
+        reason = f"on AC + Wi-Fi ({ssid or 'none'})"
+
+    if verbose:
+        print(f"Policy -> {target} Hz ({reason})")
+    set_hz(cfg, target, verbose=verbose)
+    return target
+
+
+def watch_loop() -> None:
+    evaluate_and_apply(verbose=True)
+    procs = []
+    for cmd in (["upower", "--monitor"], ["nmcli", "monitor"]):
+        try:
+            procs.append(
+                subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            )
+        except Exception:
+            pass
+
+    if not procs:
+        sys.exit(1)
+
+    last_run = 0.0
+    try:
+        while True:
+            fds = [p.stdout for p in procs if p.stdout is not None]
+            if not fds:
+                break
+            readable, _, _ = select.select(fds, [], [], 3600)
+            changed = False
+            for stream in readable:
+                line = stream.readline()
+                if not line:
+                    continue
+                low = line.lower()
+                if any(k in low for k in ("line-power", "acad", "battery", "connected", "disconnected", "wifi", "wlp", "wlan")):
+                    changed = True
+            now = time.monotonic()
+            if changed and (now - last_run) > 0.8:
+                time.sleep(0.4)  # brief debounce for Wi-Fi SSID to settle
+                evaluate_and_apply(verbose=True)
+                last_run = time.monotonic()
+    finally:
+        for p in procs:
+            p.terminate()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="AC + Wi-Fi aware refresh-rate switcher for COSMIC")
+    parser.add_argument("--watch", action="store_true", help="Run event-driven watcher (0%% idle CPU)")
+    parser.add_argument("--status", action="store_true", help="Show current power, Wi-Fi, refresh rate & config")
+    parser.add_argument("--add-home", metavar="SSID", help="Add a Wi-Fi SSID to the 60 Hz low-power list")
+    parser.add_argument("--add-current", action="store_true", help="Add the currently connected Wi-Fi as a 60 Hz home Wi-Fi and switch to 60 Hz immediately")
+    parser.add_argument("--remove-home", metavar="SSID", help="Remove a Wi-Fi SSID from the 60 Hz low-power list")
+    parser.add_argument("--force", type=int, metavar="HZ", help="Temporarily force a refresh rate (60 or 144)")
+    args = parser.parse_args()
+
+    cfg = load_cfg()
+
+    if args.add_current:
+        ssid = get_active_ssid()
+        if not ssid:
+            print("Not currently connected to any Wi-Fi network.", file=sys.stderr)
+            return 1
+        ssids = cfg.setdefault("low_power_ssids", [])
+        if ssid not in ssids:
+            ssids.append(ssid)
+            save_cfg(cfg)
+            print(f"Added '{ssid}' to home (60 Hz) Wi-Fi list.")
+        else:
+            print(f"'{ssid}' is already in home (60 Hz) Wi-Fi list.")
+        evaluate_and_apply(verbose=True)
+        return 0
+
+    if args.add_home:
+        ssids = cfg.setdefault("low_power_ssids", [])
+        if args.add_home not in ssids:
+            ssids.append(args.add_home)
+            save_cfg(cfg)
+        print("Low-power (60 Hz) Wi-Fi list:", ssids)
+        evaluate_and_apply(verbose=True)
+        return 0
+
+    if args.remove_home:
+        ssids = cfg.setdefault("low_power_ssids", [])
+        if args.remove_home in ssids:
+            ssids.remove(args.remove_home)
+            save_cfg(cfg)
+        print("Low-power (60 Hz) Wi-Fi list:", ssids)
+        evaluate_and_apply(verbose=True)
+        return 0
+
+    if args.force:
+        set_hz(cfg, args.force, verbose=True)
+        return 0
+
+    if args.status:
+        ac = is_on_ac()
+        ssid = get_active_ssid()
+        cur = get_current_hz(cfg["output"])
+        print(f"Output: {cfg['output']} @ {cur} Hz")
+        print(f"Power:  {'AC' if ac else 'Battery'}")
+        print(f"Wi-Fi:  {ssid or 'None'}")
+        print(f"Low-power (60 Hz) SSIDs: {cfg.get('low_power_ssids', [])}")
+        return 0
+
+    if args.watch:
+        watch_loop()
+        return 0
+
+    evaluate_and_apply(verbose=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,356 @@
+# =============================================================================
+# PERSONAL ALIASES
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# LS & EZA ALIASES (Smart Poweruser Setup)
+# -----------------------------------------------------------------------------
+if command -v eza >/dev/null 2>&1; then
+  # Modern Rust `eza` replacement with icons, git status, and tree view
+  alias ls='eza --icons=auto --group-directories-first'
+  alias ll='eza -lh --icons=auto --group-directories-first --git --header'
+  alias la='eza -la --icons=auto --group-directories-first --git --header'
+  alias l='eza -a --icons=auto --group-directories-first'
+  alias tree='eza --tree --icons=auto --level=3'
+  alias lt='eza -lh -s size --icons=auto --group-directories-first --git'
+  alias lm='eza -lh -s modified --icons=auto --group-directories-first --git'
+else
+  # Native GNU ls fallback with enhanced power flags
+  alias ls='ls --color=auto --group-directories-first'
+  alias ll='ls -lh --color=auto --group-directories-first'
+  alias la='ls -lAh --color=auto --group-directories-first'
+  alias l='ls -Ah --color=auto --group-directories-first'
+  alias lt='ls -lhS --color=auto --group-directories-first'
+  alias lm='ls -lht --color=auto --group-directories-first'
+  if command -v tree >/dev/null 2>&1; then
+    alias tree='tree --dirsfirst'
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+# QUICK UTILITIES & HARDWARE ALIASES
+# -----------------------------------------------------------------------------
+alias vim='nvim'
+alias c='clear'
+alias cat='bat'
+alias cache='ncdu'
+
+# Touchpad control (native COSMIC libinput — no root daemon needed)
+alias touchpad-auto='sed -i "s/state: [A-Za-z]*/state: DisabledOnExternalMouse/" "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad"'
+alias touchpad-off='sed -i "s/state: [A-Za-z]*/state: ForceDisable/" "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad"'
+alias touchpad-on='sed -i "s/state: [A-Za-z]*/state: Enabled/" "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad"'
+
+# -----------------------------------------------------------------------------
+# ENVYCONTROL GPU SWITCHING (With RTD3, Sleep Services & GUI Reboot Prompt)
+# -----------------------------------------------------------------------------
+# Modes:
+#   integrated : Intel iGPU only (max battery; HDMI port disabled)
+#   hybrid     : Intel + NVIDIA with RTD3 power saving & sleep services enabled
+#                (HDMI works; GPU drops to ~0W when idle/unplugged)
+#   dedicated  : NVIDIA dGPU only (max performance; sleep services enabled)
+#   gpu-status : Show current EnvyControl mode, NVIDIA RTD3 status, & services
+
+_gpu_prompt_reboot() {
+  local mode_label="$1"
+  local dry_run="$2"
+  local timeout_secs=15
+
+  if [[ -n "$WAYLAND_DISPLAY" || -n "$DISPLAY" ]] && /usr/bin/python3 -c "import PyQt6.QtWidgets" >/dev/null 2>&1; then
+    /usr/bin/python3 - "$mode_label" "$timeout_secs" <<'PYEOF'
+import sys
+from PyQt6.QtCore import Qt, QTimer, QRectF
+from PyQt6.QtGui import QPainter, QPen, QColor, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QProgressBar
+)
+
+mode_label = sys.argv[1]
+total_secs = int(sys.argv[2])
+total_ticks = total_secs * 10
+ticks_left = total_ticks
+
+app = QApplication(sys.argv)
+dlg = QDialog()
+dlg.setWindowTitle("Restart Now?")
+dlg.setWindowFlags(
+    Qt.WindowType.Dialog
+    | Qt.WindowType.WindowStaysOnTopHint
+    | Qt.WindowType.FramelessWindowHint
+)
+# Fixed horizontal card size so COSMIC tiling never stretches it vertically
+dlg.setFixedSize(490, 178)
+
+# Catppuccin Mocha / COSMIC dark palette
+dlg.setStyleSheet("""
+    QDialog {
+        background-color: #24273a;
+        border: 1px solid #494d64;
+        border-radius: 12px;
+    }
+    QLabel {
+        color: #cad3f5;
+        background: transparent;
+        font-family: "Inter", "Noto Sans", "Sans Serif";
+    }
+    QLabel#title {
+        color: #f4f4f8;
+        font-size: 20px;
+        font-weight: 700;
+    }
+    QLabel#body {
+        color: #a5adcb;
+        font-size: 13px;
+    }
+    QProgressBar {
+        background-color: #363a4f;
+        border: none;
+        border-radius: 2px;
+    }
+    QProgressBar::chunk {
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:0,
+            stop:0 #b7bdf8, stop:1 #c6a0f6
+        );
+        border-radius: 2px;
+    }
+    QPushButton {
+        border-radius: 9px;
+        padding: 8px 18px;
+        font-size: 13px;
+        font-weight: 600;
+        min-height: 20px;
+    }
+    QPushButton#later {
+        background-color: #363a4f;
+        color: #cad3f5;
+        border: 1px solid #5b6078;
+        min-width: 135px;
+    }
+    QPushButton#later:hover {
+        background-color: #494d64;
+    }
+    QPushButton#later:pressed {
+        background-color: #5b6078;
+    }
+    QPushButton#now {
+        background-color: #b7bdf8;
+        color: #181926;
+        border: none;
+        min-width: 135px;
+    }
+    QPushButton#now:hover {
+        background-color: #cad3f5;
+    }
+    QPushButton#now:pressed {
+        background-color: #8aadf4;
+    }
+""")
+
+def make_power_icon(size=44):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#f4f4f8"), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    margin = 7
+    rect = QRectF(margin, margin, size - 2 * margin, size - 2 * margin)
+    # Open ring arc (power symbol)
+    p.drawArc(rect, 128 * 16, 284 * 16)
+    # Top vertical bar
+    cx = size / 2
+    p.drawLine(int(cx), 4, int(cx), int(size * 0.48))
+    p.end()
+    return pm
+
+root = QVBoxLayout(dlg)
+root.setContentsMargins(24, 20, 24, 18)
+root.setSpacing(14)
+
+# Top horizontal section: icon on left, title + subtitle on right
+top = QHBoxLayout()
+top.setSpacing(18)
+
+icon_lbl = QLabel()
+icon_lbl.setPixmap(make_power_icon(44))
+icon_lbl.setFixedSize(44, 44)
+top.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
+
+text_col = QVBoxLayout()
+text_col.setSpacing(4)
+
+title = QLabel("Restart now?")
+title.setObjectName("title")
+
+body = QLabel(f"Switched to {mode_label}.\nRestarting automatically in {total_secs} seconds.")
+body.setObjectName("body")
+body.setWordWrap(True)
+
+text_col.addWidget(title)
+text_col.addWidget(body)
+top.addLayout(text_col, 1)
+root.addLayout(top)
+
+# Slim 4px progress bar
+bar = QProgressBar()
+bar.setTextVisible(False)
+bar.setRange(0, total_ticks)
+bar.setValue(total_ticks)
+bar.setFixedHeight(4)
+root.addWidget(bar)
+
+# Bottom button row
+btn_row = QHBoxLayout()
+btn_row.setSpacing(10)
+btn_row.addStretch()
+
+later_btn = QPushButton("I'll Restart Later")
+later_btn.setObjectName("later")
+later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+now_btn = QPushButton("Restart Now")
+now_btn.setObjectName("now")
+now_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+now_btn.setDefault(True)
+
+btn_row.addWidget(later_btn)
+btn_row.addWidget(now_btn)
+root.addLayout(btn_row)
+
+should_reboot = False
+
+def do_reboot():
+    global should_reboot
+    should_reboot = True
+    dlg.accept()
+
+def do_later():
+    global should_reboot
+    should_reboot = False
+    dlg.reject()
+
+now_btn.clicked.connect(do_reboot)
+later_btn.clicked.connect(do_later)
+
+timer = QTimer(dlg)
+def tick():
+    global ticks_left
+    ticks_left -= 1
+    bar.setValue(max(ticks_left, 0))
+    secs_left = (ticks_left + 9) // 10
+    if ticks_left <= 0:
+        timer.stop()
+        do_reboot()
+    else:
+        body.setText(f"Switched to {mode_label}.\nRestarting automatically in {secs_left} seconds.")
+
+timer.timeout.connect(tick)
+timer.start(100)
+
+dlg.exec()
+sys.exit(0 if should_reboot else 1)
+PYEOF
+    local rc=$?
+  else
+    # Terminal fallback when no GUI session is active
+    printf "\nGraphics mode switched to %s.\n" "$mode_label"
+    printf "Restarting in %ds... Press [Enter] to restart now or type 'n' to postpone: " "$timeout_secs"
+    local reply=""
+    read -r -t "$timeout_secs" reply
+    if [[ "$reply" == [nN]* ]]; then
+      rc=1
+    else
+      rc=0
+    fi
+  fi
+
+  if [[ $rc -eq 0 ]]; then
+    if [[ "$dry_run" == "--dry-run" ]]; then
+      echo "[Dry run] Would reboot now."
+    else
+      echo "Rebooting now..."
+      systemctl reboot
+    fi
+  else
+    echo "Restart postponed. Reboot whenever you're ready for changes to take effect."
+  fi
+}
+
+_gpu_switch() {
+  local mode="$1"
+  case "$mode" in
+    integrated)
+      echo "==> Switching to Integrated mode (Intel iGPU only, max battery, HDMI disabled)..."
+      sudo envycontrol -s integrated || return 1
+      echo "==> Disabling NVIDIA background & sleep services..."
+      sudo systemctl disable --now nvidia-persistenced.service nvidia-powerd.service 2>/dev/null || true
+      sudo systemctl disable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service 2>/dev/null || true
+      _gpu_prompt_reboot "Integrated (Intel iGPU Only)"
+      ;;
+    hybrid)
+      echo "==> Switching to Hybrid mode with RTD3 power management (Intel + NVIDIA)..."
+      sudo envycontrol -s hybrid --rtd3 || return 1
+      echo "==> Disabling nvidia-persistenced & nvidia-powerd (prevent GPU sleep / unsupported)..."
+      sudo systemctl disable --now nvidia-persistenced.service nvidia-powerd.service 2>/dev/null || true
+      echo "==> Enabling NVIDIA suspend/resume/hibernate services for proper sleep..."
+      sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service || return 1
+      echo "==> Done! Unplug HDMI on battery so the GTX 1650 drops to ~0W (RTD3)."
+      _gpu_prompt_reboot "Hybrid (Intel + NVIDIA RTD3)"
+      ;;
+    dedicated)
+      echo "==> Switching to Dedicated mode (NVIDIA GTX 1650 only, max performance)..."
+      sudo envycontrol -s nvidia || return 1
+      echo "==> Disabling nvidia-persistenced & nvidia-powerd..."
+      sudo systemctl disable --now nvidia-persistenced.service nvidia-powerd.service 2>/dev/null || true
+      echo "==> Enabling NVIDIA suspend/resume/hibernate services for proper sleep..."
+      sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service || return 1
+      _gpu_prompt_reboot "Dedicated (NVIDIA Only)"
+      ;;
+    *)
+      echo "Usage: _gpu_switch {integrated|hybrid|dedicated}"
+      return 1
+      ;;
+  esac
+}
+
+_gpu_status() {
+  echo "EnvyControl mode : $(envycontrol --query 2>/dev/null || echo unknown)"
+  if [[ -r /sys/bus/pci/devices/0000:01:00.0/power/runtime_status ]]; then
+    echo "NVIDIA PCI state : $(cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status)"
+  else
+    echo "NVIDIA PCI state : powered off / hidden"
+  fi
+  if [[ -r /proc/driver/nvidia/gpus/0000:01:00.0/power ]]; then
+    grep -E 'Runtime D3 status|Video Memory:' /proc/driver/nvidia/gpus/0000:01:00.0/power
+  fi
+  echo "Sleep mode       : $(cat /sys/power/mem_sleep 2>/dev/null || echo unavailable)"
+  echo "NVIDIA services  :"
+  local state
+  for svc in nvidia-suspend nvidia-resume nvidia-hibernate nvidia-persistenced nvidia-powerd; do
+    state=$(systemctl is-enabled "${svc}.service" 2>/dev/null)
+    printf "  %-22s %s\n" "$svc" "${state:-disabled}"
+  done
+}
+
+alias integrated='_gpu_switch integrated'
+alias hybrid='_gpu_switch hybrid'
+alias dedicated='_gpu_switch dedicated'
+alias gpu-status='_gpu_status'
+
+# Intel CPU Turbo Control (independent AC + Wi-Fi aware, zero sudo)
+alias turbo-off='$HOME/.local/bin/cosmic-auto-turbo --force off'
+alias turbo-on='$HOME/.local/bin/cosmic-auto-turbo --force on'
+alias turbo='$HOME/.local/bin/cosmic-auto-turbo --status'
+alias turbo-status='$HOME/.local/bin/cosmic-auto-turbo --status'
+alias add-wifi-cpu='$HOME/.local/bin/cosmic-auto-turbo --add-current'
+alias remove-wifi-cpu='$HOME/.local/bin/cosmic-auto-turbo --remove-home'
+
+# COSMIC WallPicker, Material You Theme Sync & AC/Wi-Fi Refresh Rate
+alias wallpicker='$HOME/.local/bin/cosmic-wallpicker'
+alias theme-sync='python3 $HOME/.local/share/cosmic-wallpicker/theme_sync.py'
+alias add-wifi='$HOME/.local/bin/cosmic-auto-refresh --add-current'
+alias remove-wifi='$HOME/.local/bin/cosmic-auto-refresh --remove-home'
+alias refresh-status='$HOME/.local/bin/cosmic-auto-refresh --status'
+alias hz60='$HOME/.local/bin/cosmic-auto-refresh --force 60'
+alias hz144='$HOME/.local/bin/cosmic-auto-refresh --force 144'

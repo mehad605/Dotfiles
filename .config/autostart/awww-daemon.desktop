@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=awww Wallpaper Daemon
+Comment=Wayland background-layer wallpaper daemon with smooth transitions
+Exec=awww-daemon
+Terminal=false
+X-GNOME-Autostart-enabled=true

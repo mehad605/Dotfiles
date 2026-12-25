@@ -1,0 +1,64 @@
+# My CachyOS + COSMIC Setup
+
+Personal restore guide and command cheat sheet. Everything here is GNU Stow-ready (`~`) plus mirrored `/etc/` system configs (`system/etc/`).
+
+---
+
+## Fresh CachyOS + COSMIC Restore (One Command)
+
+```bash
+git clone https://github.com/mehad605/Dotfiles ~/Dotfiles
+~/Dotfiles/bootstrap.sh
+```
+
+If you only need to re-link your home dotfiles (no package install or `/etc/` copy):
+
+```bash
+cd ~/Dotfiles && stow --restow -t ~ .
+```
+
+### What `bootstrap.sh` Restores Automatically
+- **Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `ddcutil`, `asusctl`, `envycontrol`
+- **Icons & Upscaler:** Clones `MoreWaita` into `~/.local/share/icons/MoreWaita` and downloads `realesrgan-ncnn-vulkan` into `~/Dotfiles/.local/share/cosmic-wallpicker/realesrgan/`
+- **Home Configs (`stow`):** Zsh, `.aliases`, COSMIC settings & `Alt + L` shortcut, Kitty, Rofi, WallPicker + Matugen theme sync, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `awww-daemon` autostart
+- **System `/etc/` Configs (`system/etc/`):**
+  - `powertop.service` + `99-disable-mouse-autosuspend.rules` (all USB HID boot mice exempt from autosuspend)
+  - `intel-turbo.conf` (`wheel`-writable `no_turbo`, no sudo needed)
+  - `99-powercap.rules` (non-root Intel RAPL power stats)
+  - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0W idle + proper sleep)
+  - `i2c-dev.conf` (HDMI DDC monitor brightness)
+  - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
+- **Services Enabled:** `powertop`, `thermald`, `asusd`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `awww-daemon`
+
+### One-Time Manual Steps After Fresh Install
+1. **Wallpapers:** Mount/copy your wallpapers to `~/Shared_Storage/Pictures/Wallpapers` (or `~/Pictures/Wallpapers` — WallPicker checks both).
+2. **Brave Browser:** Open `brave://settings/appearance` → set **Theme** to **`GTK`** so it follows your Material You colors.
+3. **Home Wi-Fi (when at home):** Run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once while connected.
+4. **Hybrid GPU (if fresh install isn't in RTD3 hybrid yet):** Run `hybrid` and reboot once.
+
+---
+
+## Daily Commands & Shortcuts
+
+### Wallpaper & Material You Theming
+- **`Alt + L`** (or `wallpicker`) — Open COSMIC WallPicker (parallelogram / M3 carousel, `Tab` swaps folders, type anywhere to search, `←/→` navigate, `Enter` applies with circular ripple + full Matugen theme across COSMIC, MoreWaita folders, GTK, Kitty, Rofi, VS Code; `Ctrl+U` upscales static images to 4K WebP or GIFs to HD animated WebP).
+- `theme-sync <image>` — Re-run full Matugen theme sync manually on any image.
+
+### Refresh Rate (Independent AC + Wi-Fi List)
+- **Rules:** Battery = `60 Hz` | AC + home Wi-Fi = `60 Hz` | AC + other Wi-Fi = `144 Hz`
+- `add-wifi` — Add current Wi-Fi as home (60 Hz) & switch immediately
+- `remove-wifi "<SSID>"` — Remove Wi-Fi from 60 Hz list
+- `refresh-status` — Show current Hz, power, Wi-Fi & 60 Hz list
+- `hz60` / `hz144` — Force 60 Hz or 144 Hz right now
+
+### Intel CPU Turbo Boost (Independent AC + Wi-Fi List)
+- **Rules:** Battery = **always OFF** | AC + CPU home Wi-Fi = **OFF** | AC + other Wi-Fi = **ON**
+- `add-wifi-cpu` — Add current Wi-Fi as CPU low-power (Turbo OFF) & apply immediately
+- `remove-wifi-cpu "<SSID>"` — Remove Wi-Fi from Turbo-OFF list
+- `turbo` / `turbo-status` — Show Turbo state, power, Wi-Fi & Turbo-OFF list
+- `turbo-on` / `turbo-off` — Force Turbo ON or OFF right now (no sudo)
+
+### GPU, Touchpad & Battery
+- `integrated` / `hybrid` / `dedicated` / `gpu-status` — EnvyControl GPU mode switching & RTD3 status
+- `touchpad-auto` / `touchpad-off` / `touchpad-on` — Native COSMIC touchpad control (`DisabledOnExternalMouse` by default)
+- `asusctl battery limit 80` — Battery charge cap (already set to 80%)

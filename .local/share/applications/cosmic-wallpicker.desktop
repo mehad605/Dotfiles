@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=COSMIC WallPicker
+Comment=Fast Material 3 & Parallelogram Wallpaper Selector for COSMIC
+Exec=cosmic-wallpicker
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Utility;Settings;
+Keywords=wallpaper;background;theme;cosmic;

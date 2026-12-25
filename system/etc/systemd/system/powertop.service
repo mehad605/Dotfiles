@@ -1,0 +1,11 @@
+[Unit]
+Description=Powertop tunings (with USB HID mouse autosuspend exemption)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/powertop --auto-tune
+ExecStartPost=/usr/bin/sh -c 'for iface in /sys/bus/usb/devices/*:*/bInterfaceClass; do [ -f "$iface" ] || continue; dir="${iface%/*}"; if [ "$(cat "$iface" 2>/dev/null)" = "03" ] && [ "$(cat "$dir/bInterfaceProtocol" 2>/dev/null)" = "02" ]; then echo on > "${dir%%:*}/power/control" 2>/dev/null || true; fi; done; for d in /sys/bus/usb/devices/*; do [ -f "$d/idVendor" ] || continue; vid="$(cat "$d/idVendor" 2>/dev/null)"; if [ "$vid" = "046d" ] || [ "$vid" = "0000" ]; then echo on > "$d/power/control" 2>/dev/null || true; fi; done'
+
+[Install]
+WantedBy=multi-user.target

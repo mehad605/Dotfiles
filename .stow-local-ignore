@@ -1,0 +1,12 @@
+^/\.git
+^/\.gitignore$
+^/\.stow-local-ignore$
+^/system
+^/bootstrap\.sh$
+^/setup-cosmic-rice\.sh$
+^/\.zshrc\.save$
+^/README\.md$
+^/LICENSE$
+__pycache__
+\.pyc$
+\.local/share/cosmic-wallpicker/realesrgan

@@ -1,0 +1,5 @@
+# Disable USB autosuspend for all USB HID boot mice (prevents wake-up cursor lag)
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", ATTR{bInterfaceProtocol}=="02", TEST=="../power/control", ATTR{../power/control}="on"
+# Explicit vendor rules for Logitech & generic 0000:3825 receivers
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0000", ATTR{idProduct}=="3825", ATTR{power/control}="on"
