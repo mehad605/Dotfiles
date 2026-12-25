@@ -47,7 +47,7 @@
         ],
         key: "v",
         description: Some("Clipboard"),
-    ): Spawn("sh -c \"$HOME/.config/rofi/cliphist-rofi.sh\""),
+    ): Spawn("sh -c \"$HOME/.local/bin/cosmic-clip\""),
     (
         modifiers: [
             Super,

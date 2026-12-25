@@ -1,0 +1,13 @@
+[Unit]
+Description=Cliphist Image Watcher (auto-restarting)
+PartOf=graphical-session.target
+After=graphical-session.target wl-clip-persist.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/wl-paste --type image --watch /usr/bin/cliphist store -max-items 500
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -41,7 +41,12 @@
 
 ---
 
-## 4. Brave Browser Extension Automation & Audio Routing
+## 4. Clipboard, Brave Extensions & Audio Routing
+- **Wayland Clipboard (`Super + V` → `cosmic-clip`):**
+  - **Persistence:** `wl-clip-persist.service` holds clipboard ownership so closing apps never empties `Ctrl+V`.
+  - **History:** `cliphist-text.service` & `cliphist-image.service` (`Restart=always`, `-max-items 500`).
+  - **UI:** `~/.local/share/cosmic-clip/clip.py` — Material 3 dynamic theme (follows Matugen), full-text multi-token & fuzzy search across multi-line entries, split-pane text/image/#hex preview, pinned favorites (`~/.local/share/cosmic-clip/pins.json`), safe exact-item delete, `Alt+1..9` quick copy.
+  - **If clipboard stops recording:** `systemctl --user restart wl-clip-persist.service cliphist-text.service cliphist-image.service`.
 - **Audio Routing (PipeWire — CLI + Visual):**
   - **CLI (`~/.local/bin/audio-ctl`):** `audio-ctl status`, `audio-ctl dual on|off` (simultaneous wired + Bluetooth via `module-combine-sink`), `audio-ctl route <app> <sink>` (send different apps to different outputs), `audio-ctl default <sink>`.
   - **Visual:** `qpwgraph` (drag-and-drop PipeWire patchbay with saved presets) + `pwvucontrol` (per-app playback dropdown & latency offset).

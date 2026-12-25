@@ -28,7 +28,7 @@ echo "--- 3. Custom System & User Timers/Services ---"
 for s in powertop.service thermald.service asusd.service paccache.timer btrfs-dedup.timer; do
   printf "  [sys]  %-28s %s\n" "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
 done
-for s in cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer; do
+for s in cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer wl-clip-persist.service cliphist-text.service cliphist-image.service; do
   printf "  [user] %-28s %s\n" "$s" "$(systemctl --user is-active "$s" 2>/dev/null || echo inactive)"
 done
 

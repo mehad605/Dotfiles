@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=COSMIC Clip
+Comment=Material 3 Fuzzy-Search Wayland Clipboard Manager
+Exec=cosmic-clip
+Icon=edit-paste
+Terminal=false
+Categories=Utility;
+Keywords=clipboard;paste;history;copy;

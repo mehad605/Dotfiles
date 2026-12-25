@@ -72,6 +72,7 @@ fi
 echo "==> 3. Stowing user dotfiles into $HOME via GNU Stow..."
 chmod +x \
   "$DOT/.local/bin/cosmic-wallpicker" \
+  "$DOT/.local/bin/cosmic-clip" \
   "$DOT/.local/bin/cosmic-auto-refresh" \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
@@ -83,7 +84,8 @@ chmod +x \
   "$DOT/.local/bin/add-wifi-cpu" \
   "$DOT/.local/bin/game-auto-gpu" \
   "$DOT/.local/share/cosmic-wallpicker/wallpicker.py" \
-  "$DOT/.local/share/cosmic-wallpicker/theme_sync.py" 2>/dev/null || true
+  "$DOT/.local/share/cosmic-wallpicker/theme_sync.py" \
+  "$DOT/.local/share/cosmic-clip/clip.py" 2>/dev/null || true
 
 if [ "$IS_COSMIC" -eq 1 ]; then
   (cd "$DOT" && stow --restow -t "$HOME" .)
@@ -120,9 +122,9 @@ if command -v envycontrol >/dev/null 2>&1 && lspci | grep -qi nvidia; then
   sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service 2>/dev/null || true
 fi
 
-echo "==> 6. Enabling universal user services & timers (AC/Wi-Fi refresh, Turbo & weekly cleaner)..."
+echo "==> 6. Enabling universal user services & timers (AC/Wi-Fi refresh, Turbo, clipboard & cleaner)..."
 systemctl --user daemon-reload
-systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer || true
+systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer wl-clip-persist.service cliphist-text.service cliphist-image.service || true
 
 if [ "$IS_COSMIC" -eq 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v awww-daemon >/dev/null 2>&1 && ! awww query >/dev/null 2>&1; then
   nohup awww-daemon >/dev/null 2>&1 &

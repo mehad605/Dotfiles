@@ -53,8 +53,9 @@ cd ~/Dotfiles && stow --restow -t ~ .
 
 ## Daily Commands & Shortcuts
 
-### Wallpaper & Material You Theming
+### Wallpaper, Clipboard & Material You Theming
 - **`Alt + L`** (or `wallpicker`) — Open COSMIC WallPicker (parallelogram / M3 carousel, `Tab` swaps folders, type anywhere to search, `←/→` navigate, `Enter` applies with circular ripple + full Matugen theme across COSMIC, MoreWaita folders, GTK, Kitty, Rofi, VS Code; `Ctrl+U` upscales static images to 4K WebP or GIFs to HD animated WebP).
+- **`Super + V`** (or `cosmic-clip`) — Open Material 3 Clipboard Manager (backed by `wl-clip-persist` + `cliphist`, full-text fuzzy search, split preview for text/code/URLs/#hex swatches/images, `Tab` filter, `Ctrl+P` pin, `Del` delete, `Alt+1..9` quick copy).
 - `theme-sync <image>` — Re-run full Matugen theme sync manually on any image.
 
 ### Refresh Rate (Independent AC + Wi-Fi List)
