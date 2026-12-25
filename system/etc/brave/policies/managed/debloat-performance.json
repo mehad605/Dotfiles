@@ -1,0 +1,21 @@
+{
+  "BraveRewardsDisabled": true,
+  "BraveWalletDisabled": true,
+  "BraveAIChatEnabled": false,
+  "BraveNewsDisabled": true,
+  "BraveTalkDisabled": true,
+  "BraveVPNDisabled": true,
+  "TorDisabled": true,
+  "BraveP3AEnabled": false,
+  "BraveStatsPingEnabled": false,
+  "BraveWebDiscoveryEnabled": false,
+  "BackgroundModeEnabled": false,
+  "HighEfficiencyModeEnabled": true,
+  "BatterySaverModeAvailability": 1,
+  "HardwareAccelerationModeEnabled": true,
+  "BookmarkBarEnabled": true,
+  "PasswordManagerEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "MetricsReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false
+}

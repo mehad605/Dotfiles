@@ -1,0 +1,9 @@
+{
+  "autoSkipOnMusicVideos": true,
+  "autoSkipOnMusicVideosUpdate": true,
+  "categoryPillUpdate": true,
+  "changeChapterColor": true,
+  "chapterCategoryAdded": true,
+  "showZoomToFillError2": false,
+  "skipNonMusicOnlyOnYoutubeMusic": false
+}

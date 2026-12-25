@@ -77,6 +77,7 @@ chmod +x \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
   "$DOT/.local/bin/brave-sync-extensions" \
+  "$DOT/.local/bin/brave-apply-config" \
   "$DOT/.local/bin/audio-ctl" \
   "$DOT/.local/bin/runtime-audit" \
   "$DOT/.local/bin/system-explain" \
@@ -130,8 +131,8 @@ if [ "$IS_COSMIC" -eq 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v awww-da
   nohup awww-daemon >/dev/null 2>&1 &
 fi
 
-echo "==> 7. Syncing personal GitHub Brave extensions..."
-"$HOME/.local/bin/brave-sync-extensions" || true
+echo "==> 7. Applying Brave VA-API flags, sanitized UI defaults & syncing personal GitHub extensions..."
+"$HOME/.local/bin/brave-apply-config" || true
 
 echo "==> 8. Fetching aesthetic-wallpapers into default Pictures directory..."
 PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")"

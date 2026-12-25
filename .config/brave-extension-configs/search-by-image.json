@@ -1,0 +1,27 @@
+{
+  "engines": [
+    "google",
+    "bing",
+    "yandex",
+    "baidu",
+    "tineye",
+    "sogou",
+    "karmaDecay"
+  ],
+  "disabledEngines": [
+    "sogou",
+    "karmaDecay"
+  ],
+  "localGoogle": true,
+  "searchAllEngines": true,
+  "searchAllEnginesLocation": "submenu",
+  "searchAllEnginesContextMenu": "sub",
+  "searchAllEnginesAction": "sub",
+  "searchModeAction": "selectUrl",
+  "searchModeContextMenu": "selectUrl",
+  "showInContextMenu": true,
+  "tabInBackgound": false,
+  "imgFullParse": false,
+  "convertSharedImage": true,
+  "shareImageAction": true
+}

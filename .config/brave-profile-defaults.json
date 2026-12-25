@@ -1,0 +1,54 @@
+{
+  "_comment": "Sanitized non-sensitive Brave UI & performance defaults (zero cookies, history, emails, tokens, or usernames). Applied safely by ~/.local/bin/brave-apply-config when Brave is closed.",
+  "preferences": {
+    "brave": {
+      "tabs": {
+        "hover_mode": 2,
+        "vertical_tabs_enabled": true,
+        "vertical_tabs_collapsed": true,
+        "vertical_tabs_expanded_state_per_window": true,
+        "vertical_tabs_show_title_on_window": false
+      },
+      "new_tab_page": {
+        "show_clock": true,
+        "show_brave_news": false,
+        "show_rewards": false,
+        "show_stats": false,
+        "show_together": false
+      },
+      "ai_chat": {
+        "autocomplete_provider_enabled": false,
+        "context_menu_enabled": false,
+        "show_toolbar_button": false,
+        "storage_enabled": false,
+        "tab_organization_enabled": false
+      },
+      "today": {
+        "opted_in": false
+      },
+      "enable_window_closing_confirm": true
+    },
+    "bookmark_bar": {
+      "show_on_all_tabs": true
+    },
+    "browser": {
+      "custom_chrome_frame": true
+    }
+  },
+  "local_state": {
+    "performance_tuning": {
+      "high_efficiency_mode": {
+        "aggressiveness": 2,
+        "state": 2
+      },
+      "battery_saver_mode": {
+        "state": 1
+      }
+    }
+  },
+  "remove_extensions": [
+    "eimadpbcbfnmbkopoojfekhnkhdbieeh",
+    "cagbhcegcmbdkbflpdfileejdfphojcj",
+    "dpdcofblfbmmnikcbmmiakkclocadjab"
+  ]
+}
