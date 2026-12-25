@@ -50,7 +50,7 @@ zinit ice depth=1; zinit light romkatv/powerlevel10k
 
 # UI & Live Autocomplete Plugins
 # NOTE: zsh-autocomplete manages compinit itself; configure styles before loading.
-zstyle '*:compinit' arguments -D -i -u -C -w
+zstyle '*:compinit' arguments -i -u -C
 zstyle ':autocomplete:*' default-context history-incremental-search-backward
 zstyle ':autocomplete:*' min-input 1
 zstyle ':autocomplete:*' delay 0.05

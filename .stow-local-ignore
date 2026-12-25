@@ -2,6 +2,7 @@
 ^/\.gitignore$
 ^/\.stow-local-ignore$
 ^/system
+^/windows
 ^/bootstrap\.sh$
 ^/install-apps\.sh$
 ^/setup-cosmic-rice\.sh$

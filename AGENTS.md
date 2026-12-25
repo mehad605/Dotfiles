@@ -4,7 +4,18 @@ If a user points you to this repository and asks you to optimize or set up their
 
 ---
 
-## Phase 1 — Inspect the Target Machine First (Read-Only)
+## Windows 10/11 Target Machine?
+
+If the target machine is **Windows**, skip the Linux probe below and use the `windows/` directory instead (shares the exact same Brave policies and sanitized configs):
+- `windows/bootstrap.ps1` (`-Minimal`, `-SkipApps`, `-HardenPrivacy`) — installs curated apps via `winget`, writes Brave Registry policies, applies battery CPU Turbo OFF, single-JDK Gradle & `uv` system-Python rules, PowerShell live-autocomplete profile, weekly AC-only cache cleaner task, and `aesthetic-wallpapers`.
+- `windows/privacy-permissions.ps1` (`-ReportOnly` / `-Harden` / `-Revert`) — audits & optionally hardens Windows app permissions, telemetry, background UWP apps, and startup items.
+- `windows/clean-system.ps1` (`-DryRun`) & `windows/runtime-audit.ps1` (`-ReportOnly`) — safe cache cleanup & duplicate runtime inspection.
+
+Always ask the user before running `-HardenPrivacy`, installing apps, or applying personal Brave extensions.
+
+---
+
+## Phase 1 — Inspect the Target Machine First (Read-Only, Linux)
 
 Run a single read-only probe before recommending or changing anything:
 

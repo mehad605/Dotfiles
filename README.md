@@ -51,11 +51,36 @@ cd ~/Dotfiles && stow --restow -t ~ .
 
 ---
 
+## Fresh Windows 10/11 Restore (One Command)
+
+Run in an elevated PowerShell window:
+
+```powershell
+git clone https://github.com/mehad605/Dotfiles $HOME\Dotfiles
+cd $HOME\Dotfiles
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat
+```
+
+What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave policies & configs as Linux):
+- **Curated Apps (`winget`):** Windows Terminal, PowerShell 7, Git, `gh`, `fzf`, `rg`, `zoxide`, `bat`, `eza`, `uv`, Node LTS, Go, Rust, JDK 21, ADB, `scrcpy`, Brave, Zen, Obsidian, KeePassXC, Anki, VLC, `yt-dlp`, qBittorrent, LocalSend, KDE Connect, ProtonVPN, VS Code (+ Android Studio, LibreOffice, OBS unless `-Minimal`).
+- **Brave Browser (Single Source of Truth):** Applies `debloat-performance.json` & `extensions.json` to `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave`, clones your 5 personal GitHub extensions, and merges sanitized UI/adblock defaults (`brave-profile-defaults.json`).
+- **Power & Battery:** Disables CPU Turbo Boost on battery (`powercfg PERFBOOSTMODE=0` on DC, enabled on AC).
+- **Runtime Sharing:** Copies `.gradle/gradle.properties` (no duplicate JDK downloads) and sets `UV_PYTHON_PREFERENCE=system`.
+- **Live Autocomplete Shell (`windows/profile.ps1`):** `PSReadLine` `ListView` live history dropdown as you type + `Ctrl+↑/↓` history stepping + `zoxide`.
+- **Weekly Safe Auto-Cleaner (`windows/clean-system.ps1`):** Registers AC-only Sunday task `DotfilesWeeklyClean` (`clean-preview`, `clean-system`).
+- **Privacy & Permissions Monitor (`windows/privacy-permissions.ps1`):** Audits Camera/Mic/Location/Startup/Telemetry (`privacy-audit`, `privacy-harden`, `-Revert`).
+- **Runtime Duplicate Auditor (`windows/runtime-audit.ps1`):** Interactive duplicate JDK/Python/Node/Gradle cleanup (`runtime-audit`).
+- **Wallpapers:** Clones `aesthetic-wallpapers` into `Pictures\Wallpapers\aesthetic-wallpapers`.
+
+---
+
 ## Daily Commands & Shortcuts
 
 ### Wallpaper, Clipboard & Material You Theming
 - **`Alt + L`** (or `wallpicker`) — Open COSMIC WallPicker (parallelogram / M3 carousel, `Tab` swaps folders, type anywhere to search, `←/→` navigate, `Enter` applies with circular ripple + full Matugen theme across COSMIC, MoreWaita folders, GTK, Kitty, Rofi, VS Code; `Ctrl+U` upscales static images to 4K WebP or GIFs to HD animated WebP).
-- **`Super + V`** (or `cosmic-clip`) — Open Material 3 Clipboard Manager (backed by `wl-clip-persist` + `cliphist`, full-text fuzzy search, split preview for text/code/URLs/#hex swatches/images, `Tab` filter, `Ctrl+P` pin, `Del` delete, `Alt+1..9` quick copy).
+- **`Super + V`** (or `cosmic-clip`) — Open true Wayland layer-shell Material 3 Clipboard Popup (live wallpaper Cairo art header, backed by `wl-clip-persist` + `cliphist`, full-text fuzzy search, split preview, `Enter` auto-pastes via `ydotool`, `Shift+Enter` terminal paste, `Ctrl+Enter` copy-only, `Alt+1..9` quick paste, `Tab` filter, `Ctrl+P` pin, `Del` delete).
 - `theme-sync <image>` — Re-run full Matugen theme sync manually on any image.
 
 ### Refresh Rate (Independent AC + Wi-Fi List)
