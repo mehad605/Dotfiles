@@ -36,6 +36,8 @@ cd ~/Dotfiles && stow --restow -t ~ .
   - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0W idle + proper sleep)
   - `i2c-dev.conf` (HDMI DDC monitor brightness)
   - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
+  - `brave/policies/managed/extensions.json` (silently installs all 18 Chrome Web Store extensions on first Brave launch)
+  - `brave-sync-extensions` (auto-clones your 5 GitHub extensions & configures `~/.config/brave-flags.conf` to auto-load them)
 - **Services Enabled:** `powertop`, `thermald`, `asusd`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `awww-daemon`
 
 ### One-Time Manual Steps After Fresh Install

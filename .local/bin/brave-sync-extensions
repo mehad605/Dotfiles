@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""
+Clone/update personal GitHub browser extensions and configure ~/.config/brave-flags.conf
+so Brave loads them automatically on launch with zero manual intervention.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+CFG_FILE = HOME / ".config/brave-local-extensions.json"
+EXT_DIR = HOME / ".local/share/brave-extensions"
+FLAGS_FILE = HOME / ".config/brave-flags.conf"
+MARKER_BEGIN = "# BEGIN_LOCAL_EXTENSIONS"
+MARKER_END = "# END_LOCAL_EXTENSIONS"
+
+
+def main() -> int:
+    if not CFG_FILE.exists():
+        print(f"No {CFG_FILE} found; nothing to sync.")
+        return 0
+
+    data = json.loads(CFG_FILE.read_text(encoding="utf-8"))
+    EXT_DIR.mkdir(parents=True, exist_ok=True)
+    load_paths = []
+
+    for entry in data.get("extensions", []):
+        name = entry["name"]
+        repo = entry["repo"]
+        subdir = entry.get("subdir", "").strip("/")
+        target = EXT_DIR / name
+
+        if (target / ".git").exists():
+            print(f"==> Updating {name}...")
+            subprocess.run(["git", "-C", str(target), "pull", "--ff-only"], check=False)
+        else:
+            print(f"==> Cloning {name} from {repo}...")
+            subprocess.run(["git", "clone", "--depth", "1", repo, str(target)], check=False)
+
+        ext_path = (target / subdir) if subdir else target
+        if (ext_path / "manifest.json").exists():
+            load_paths.append(str(ext_path))
+        else:
+            print(f"  [warn] manifest.json not found in {ext_path}", file=sys.stderr)
+
+    # Preserve any custom Brave flags outside our managed block
+    existing = FLAGS_FILE.read_text(encoding="utf-8").splitlines() if FLAGS_FILE.exists() else []
+    kept = []
+    in_block = False
+    for line in existing:
+        if line.strip() == MARKER_BEGIN:
+            in_block = True
+            continue
+        if line.strip() == MARKER_END:
+            in_block = False
+            continue
+        if not in_block:
+            kept.append(line)
+
+    if load_paths:
+        kept.append(MARKER_BEGIN)
+        kept.append(f"--load-extension={','.join(load_paths)}")
+        kept.append(MARKER_END)
+
+    FLAGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    FLAGS_FILE.write_text("\n".join(kept).strip() + "\n", encoding="utf-8")
+    print(f"==> Synced {len(load_paths)} local Brave extensions into {FLAGS_FILE}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

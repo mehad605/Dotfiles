@@ -43,6 +43,7 @@ chmod +x \
   "$DOT/.local/bin/cosmic-auto-refresh" \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
+  "$DOT/.local/bin/brave-sync-extensions" \
   "$DOT/.local/bin/add-wifi" \
   "$DOT/.local/bin/add-wifi-cpu" \
   "$DOT/.local/bin/game-auto-gpu" \
@@ -77,6 +78,9 @@ fi
 echo "==> 7. Enabling user services & weekly safe cache cleaner timer..."
 systemctl --user daemon-reload
 systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer || true
+
+echo "==> 8. Syncing personal GitHub Brave extensions..."
+"$HOME/.local/bin/brave-sync-extensions" || true
 
 if [ -n "${WAYLAND_DISPLAY:-}" ] && ! awww query >/dev/null 2>&1; then
   nohup awww-daemon >/dev/null 2>&1 &
