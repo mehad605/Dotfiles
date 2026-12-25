@@ -354,3 +354,7 @@ alias remove-wifi='$HOME/.local/bin/cosmic-auto-refresh --remove-home'
 alias refresh-status='$HOME/.local/bin/cosmic-auto-refresh --status'
 alias hz60='$HOME/.local/bin/cosmic-auto-refresh --force 60'
 alias hz144='$HOME/.local/bin/cosmic-auto-refresh --force 144'
+
+# Safe Automated Maintenance (runs weekly via systemd timers; run manually anytime)
+alias clean-system='$HOME/.local/bin/cosmic-auto-clean'
+alias clean-preview='$HOME/.local/bin/cosmic-auto-clean --dry-run'

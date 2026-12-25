@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Safe Weekly User Cache & Clutter Cleaner
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Safe Weekly User Cache & Clutter Cleaner
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=%h/.local/bin/cosmic-auto-clean

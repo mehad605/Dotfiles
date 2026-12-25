@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""
+Safe, zero-data-loss automated cache & clutter maintenance for CachyOS + COSMIC.
+Runs weekly via cosmic-clean-user.timer (0% idle CPU) or manually via `clean-system`.
+
+Safety guarantees:
+  - NEVER touches ~/Downloads, ~/Documents, ~/Shared_Storage, ~/.config, ~/.t3,
+    ~/.lmstudio, ~/Android, browser profiles/logins/bookmarks, or any project dir.
+  - Only prunes re-downloadable caches and old Trash/old CLI versions with age guards.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+HOME = Path.home()
+NOW = time.time()
+DAY = 86400
+
+
+def dir_size(p: Path) -> int:
+    total = 0
+    if not p.exists():
+        return 0
+    if p.is_file() or p.is_symlink():
+        try:
+            return p.lstat().st_size
+        except OSError:
+            return 0
+    for dp, _, fns in os.walk(p):
+        for fn in fns:
+            try:
+                total += os.lstat(os.path.join(dp, fn)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def fmt_mb(n: int) -> str:
+    if n >= 1024 ** 3:
+        return f"{n / 1024**3:.2f} GiB"
+    return f"{n / 1024**2:.1f} MiB"
+
+
+def remove_old_entries(root: Path, older_than_days: int, dry_run: bool, label: str) -> int:
+    if not root.exists():
+        return 0
+    cutoff = NOW - older_than_days * DAY
+    freed = 0
+    for child in list(root.iterdir()):
+        try:
+            st = child.lstat()
+            if st.st_mtime < cutoff:
+                sz = dir_size(child)
+                freed += sz
+                if not dry_run:
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if freed > 0:
+        print(f"  [{label}] {'Would free' if dry_run else 'Freed'} {fmt_mb(freed)} (> {older_than_days}d old)")
+    return freed
+
+
+def clean_old_files_recursive(root: Path, older_than_days: int, dry_run: bool, label: str) -> int:
+    if not root.exists():
+        return 0
+    cutoff = NOW - older_than_days * DAY
+    freed = 0
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            fp = Path(dp) / fn
+            try:
+                st = fp.lstat()
+                if st.st_atime < cutoff and st.st_mtime < cutoff:
+                    freed += st.st_size
+                    if not dry_run:
+                        fp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if freed > 0:
+        print(f"  [{label}] {'Would free' if dry_run else 'Freed'} {fmt_mb(freed)} (> {older_than_days}d unused)")
+    return freed
+
+
+def clean_old_claude_and_agy(dry_run: bool) -> int:
+    freed = 0
+    # 1. Remove leftover agy.*.old backups
+    bin_dir = HOME / ".local/bin"
+    if bin_dir.exists():
+        for old_agy in bin_dir.glob("agy.*.old"):
+            try:
+                sz = old_agy.stat().st_size
+                freed += sz
+                if not dry_run:
+                    old_agy.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    # 2. Keep active + 1 newest Claude CLI version; remove older ones
+    versions_dir = HOME / ".local/share/claude/versions"
+    claude_link = bin_dir / "claude"
+    active_target = None
+    if claude_link.is_symlink():
+        try:
+            active_target = claude_link.resolve()
+        except OSError:
+            pass
+
+    if versions_dir.exists():
+        entries = sorted(
+            [p for p in versions_dir.iterdir() if p.is_file()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        keep = set(entries[:2])
+        if active_target:
+            keep.add(active_target)
+        for p in entries:
+            if p not in keep:
+                try:
+                    sz = p.stat().st_size
+                    freed += sz
+                    if not dry_run:
+                        p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    if freed > 0:
+        print(f"  [old-cli-versions] {'Would free' if dry_run else 'Freed'} {fmt_mb(freed)}")
+    return freed
+
+
+def clean_trash(older_than_days: int, dry_run: bool) -> int:
+    trash_files = HOME / ".local/share/Trash/files"
+    trash_info = HOME / ".local/share/Trash/info"
+    if not trash_files.exists():
+        return 0
+    cutoff = NOW - older_than_days * DAY
+    freed = 0
+    for item in list(trash_files.iterdir()):
+        info = trash_info / f"{item.name}.trashinfo"
+        ref = info if info.exists() else item
+        try:
+            if ref.lstat().st_mtime < cutoff:
+                sz = dir_size(item)
+                freed += sz
+                if not dry_run:
+                    if item.is_dir() and not item.is_symlink():
+                        shutil.rmtree(item, ignore_errors=True)
+                    else:
+                        item.unlink(missing_ok=True)
+                    info.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if freed > 0:
+        print(f"  [trash] {'Would free' if dry_run else 'Freed'} {fmt_mb(freed)} (> {older_than_days}d in Trash)")
+    return freed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Safe weekly cache & clutter cleaner")
+    parser.add_argument("--dry-run", action="store_true", help="Show what would be cleaned without deleting anything")
+    args = parser.parse_args()
+    dry = args.dry_run
+
+    print(f"==> COSMIC Safe Auto-Clean ({'DRY RUN' if dry else 'LIVE'})")
+    total = 0
+
+    # 1. AUR paru build cache (> 7 days old)
+    total += remove_old_entries(HOME / ".cache/paru/clone", 7, dry, "paru-cache")
+
+    # 2. Trash (> 30 days in Trash — safe recovery window)
+    total += clean_trash(30, dry)
+
+    # 3. Old CLI versions (Claude old versions, agy.*.old)
+    total += clean_old_claude_and_agy(dry)
+
+    # 4. Re-downloadable dev caches (only stale entries > 30 days unused)
+    total += remove_old_entries(HOME / ".gradle/wrapper/dists", 30, dry, "gradle-wrapper")
+    total += clean_old_files_recursive(HOME / ".gradle/caches", 30, dry, "gradle-caches")
+    total += clean_old_files_recursive(HOME / ".m2/repository", 45, dry, "maven-cache")
+    total += clean_old_files_recursive(HOME / ".cargo/registry/cache", 30, dry, "cargo-cache")
+    total += clean_old_files_recursive(HOME / ".cache/awww", 14, dry, "awww-gif-cache")
+    total += clean_old_files_recursive(HOME / ".cache/thumbnails", 60, dry, "thumbnails")
+    total += clean_old_files_recursive(HOME / ".cache/cosmic-wallpicker/thumbs", 60, dry, "wallpicker-thumbs")
+
+    # 5. npm cache (only if > 1 GiB)
+    npm_cache = HOME / ".npm/_cacache"
+    npm_sz = dir_size(npm_cache)
+    if npm_sz > 1024 ** 3:
+        total += npm_sz
+        print(f"  [npm-cache] {'Would free' if dry else 'Freed'} {fmt_mb(npm_sz)} (> 1 GiB threshold)")
+        if not dry:
+            shutil.rmtree(npm_cache, ignore_errors=True)
+
+    # 6. Brave HTTP cache (only if > 1.5 GiB; bookmarks/logins in ~/.config untouched)
+    brave_cache = HOME / ".cache/BraveSoftware"
+    brave_sz = dir_size(brave_cache)
+    if brave_sz > int(1.5 * 1024 ** 3):
+        total += brave_sz
+        print(f"  [brave-http-cache] {'Would free' if dry else 'Freed'} {fmt_mb(brave_sz)} (> 1.5 GiB threshold)")
+        if not dry:
+            shutil.rmtree(brave_cache, ignore_errors=True)
+
+    # 7. uv cache prune (native safe prune)
+    if not dry and shutil.which("uv"):
+        subprocess.run(["uv", "cache", "prune"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    print(f"==> Done! Total {'reclaimable' if dry else 'freed'}: {fmt_mb(total)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

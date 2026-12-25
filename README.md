@@ -66,7 +66,8 @@ cd ~/Dotfiles && stow --restow -t ~ .
 - `turbo` / `turbo-status` — Show Turbo state, power, Wi-Fi & Turbo-OFF list
 - `turbo-on` / `turbo-off` — Force Turbo ON or OFF right now (no sudo)
 
-### GPU, Touchpad & Battery
+### GPU, Touchpad, Battery & Auto-Maintenance
 - `integrated` / `hybrid` / `dedicated` / `gpu-status` — EnvyControl GPU mode switching & RTD3 status
 - `touchpad-auto` / `touchpad-off` / `touchpad-on` — Native COSMIC touchpad control (`DisabledOnExternalMouse` by default)
 - `asusctl battery limit 80` — Battery charge cap (already set to 80%)
+- `clean-system` / `clean-preview` — Run (or dry-run) the safe cache cleaner manually; runs automatically every week via `cosmic-clean-user.timer` + `paccache.timer` (keeps 1 rollback package, 30-day Trash safety window, never touches personal files)

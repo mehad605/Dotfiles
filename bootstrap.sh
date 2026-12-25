@@ -42,6 +42,7 @@ chmod +x \
   "$DOT/.local/bin/cosmic-wallpicker" \
   "$DOT/.local/bin/cosmic-auto-refresh" \
   "$DOT/.local/bin/cosmic-auto-turbo" \
+  "$DOT/.local/bin/cosmic-auto-clean" \
   "$DOT/.local/bin/add-wifi" \
   "$DOT/.local/bin/add-wifi-cpu" \
   "$DOT/.local/bin/game-auto-gpu" \
@@ -60,8 +61,8 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb
 sudo systemctl daemon-reload
 
-echo "==> 6. Enabling system power & thermal services..."
-sudo systemctl enable --now powertop.service thermald.service 2>/dev/null || true
+echo "==> 6. Enabling system power, thermal & weekly pacman cache timers..."
+sudo systemctl enable --now powertop.service thermald.service paccache.timer 2>/dev/null || true
 if systemctl list-unit-files | grep -q '^asusd.service'; then
   sudo systemctl enable --now asusd.service 2>/dev/null || true
   asusctl battery limit 80 2>/dev/null || true
@@ -73,9 +74,9 @@ if command -v envycontrol >/dev/null 2>&1 && lspci | grep -qi nvidia; then
   sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service 2>/dev/null || true
 fi
 
-echo "==> 7. Enabling user services (AC/Wi-Fi refresh & Turbo switchers)..."
+echo "==> 7. Enabling user services & weekly safe cache cleaner timer..."
 systemctl --user daemon-reload
-systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service || true
+systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer || true
 
 if [ -n "${WAYLAND_DISPLAY:-}" ] && ! awww query >/dev/null 2>&1; then
   nohup awww-daemon >/dev/null 2>&1 &
