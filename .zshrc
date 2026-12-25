@@ -128,13 +128,46 @@ bindkey '^n' history-beginning-search-forward-end
 bindkey '^[w' kill-region
 bindkey ' ' magic-space
 
-# Live autocomplete menu navigation
+# Live autocomplete menu navigation (consistent Up/Down, Esc/Ctrl+C keep history mode)
+_zsh_live_reset_ctx() {
+  typeset -g curcontext='history-incremental-search-backward:::'
+}
+_zsh_live_down() {
+  _zsh_live_reset_ctx
+  zle menu-select
+}
+_zsh_live_up() {
+  if [[ -z $BUFFER ]]; then
+    zle up-history
+  else
+    _zsh_live_reset_ctx
+    zle menu-select
+  fi
+}
+_zsh_live_esc() {
+  _zsh_live_reset_ctx
+  zle send-break 2>/dev/null || true
+}
+zle -N _zsh_live_down
+zle -N _zsh_live_up
+zle -N _zsh_live_esc
+
+TRAPINT() {
+  _zsh_live_reset_ctx
+  return $(( 128 + $1 ))
+}
+
+bindkey '^[[B' _zsh_live_down                     # Down: enter live dropdown
+bindkey '^[OB' _zsh_live_down
+bindkey '^[[A' _zsh_live_up                       # Up: prev cmd if blank, else enter live dropdown
+bindkey '^[OA' _zsh_live_up
 bindkey '^I' menu-complete                        # Tab: insert/cycle top live match
 bindkey '^[[Z' reverse-menu-complete              # Shift+Tab: cycle backward
 bindkey -M menuselect '^I' menu-complete
 bindkey -M menuselect '^[[Z' reverse-menu-complete
 bindkey -M menuselect '^[[D' .backward-char '^[OD' .backward-char
 bindkey -M menuselect '^[[C' .forward-char  '^[OC' .forward-char
+bindkey -M menuselect '^[' send-break
 
 # Ctrl + Up / Down: step cleanly back/forward one command in full history
 # (works even while typing with the live autocomplete menu open)

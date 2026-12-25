@@ -57,3 +57,8 @@
   - **Sanitized UI & Extension Presets (`~/.local/bin/brave-apply-config`):** Safely merges `~/.config/brave-profile-defaults.json` (vertical tabs, clean NTP, bookmarks bar, close confirmation, Energy/Memory Saver) into `Default/Preferences` & `Local State` only when Brave is closed (never stores cookies, tokens, emails, or history). Clean extension JSON presets live in `~/.config/brave-extension-configs/`.
   - **If an extension causes Brave issues:** Remove it from `~/.config/brave-local-extensions.json` and re-run `brave-sync-extensions` (or edit `~/.config/brave-flags.conf`).
 - **Windows 10/11 Companion (`~/Dotfiles/windows/`):** Ignored by GNU Stow on Linux (`.stow-local-ignore`). Mirrors all applicable features natively via PowerShell: `bootstrap.ps1` (`winget` apps, HKLM Brave policies from shared JSONs, Battery CPU Turbo OFF, single-JDK/uv policies, live-autocomplete PSReadLine `profile.ps1`, AC-only weekly `clean-system.ps1` task, `aesthetic-wallpapers`), `privacy-permissions.ps1` (app permissions/startup/telemetry monitor & reversible hardener), and `runtime-audit.ps1`.
+
+---
+
+## 5. Future Ideas / Optional Enhancements (Backlog)
+- **Zsh Live Autocomplete — Dual History + Command/Alias Mode:** Currently the live dropdown (`zsh-autocomplete`) stays locked to matching previous commands (`history-incremental-search-backward`). Later, we could optionally add a quick toggle (or split/combined view) that also surfaces matching **aliases and installed commands** starting with what you typed (e.g. typing `brave` shows `brave`, `brave-apply-config`, `brave-sync-extensions` even if you haven't run them yet).
