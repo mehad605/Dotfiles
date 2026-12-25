@@ -1,6 +1,9 @@
 # My CachyOS + COSMIC Setup
 
-Personal restore guide and command cheat sheet. Everything here is GNU Stow-ready (`~`) plus mirrored `/etc/` system configs (`system/etc/`).
+Personal restore guide and command cheat sheet. Everything here is GNU Stow-ready (`~`), works across distros/DEs (`--universal`), and includes mirrored `/etc/` system configs (`system/etc/`).
+
+- **Troubleshooting & full WHY/HOW manifest:** [SYSTEM_NOTES.md](SYSTEM_NOTES.md) (or run `system-explain --full`)
+- **For AI agents setting up another machine from this repo:** [AGENTS.md](AGENTS.md)
 
 ---
 

@@ -7,6 +7,7 @@
 ^/setup-cosmic-rice\.sh$
 ^/\.zshrc\.save$
 ^/README\.md$
+^/AGENTS\.md$
 ^/SYSTEM_NOTES\.md$
 ^/LICENSE$
 __pycache__
