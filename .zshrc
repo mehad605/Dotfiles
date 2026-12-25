@@ -62,6 +62,13 @@ zstyle ':autocomplete:history-search-backward:*' list-lines 10
 zinit light zsh-users/zsh-completions
 zinit ice depth=1; zinit light marlonrichert/zsh-autocomplete
 
+# Override zsh-autocomplete's history renderer with our sleek fzf-tab-styled version
+if [[ -d "$HOME/.config/zsh/functions" ]]; then
+  fpath=("$HOME/.config/zsh/functions" $fpath)
+  unfunction _autocomplete__history_lines 2>/dev/null
+  autoload -Uz _autocomplete__history_lines
+fi
+
 # Syntax Highlighting MUST be loaded last among UI plugins
 zinit light zsh-users/zsh-syntax-highlighting
 
@@ -101,10 +108,12 @@ setopt hist_verify           # Don't execute immediately upon history expansion 
 
 
 # =============================================================================
-# COMPLETION STYLING
+# COMPLETION STYLING (Sleek fzf-tab aesthetic: no blocky highlights, subtle bar)
 # =============================================================================
 zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
-zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+zstyle ':completion:*' list-colors "ma=1;38;5;255;48;5;237" "${(s.:.)LS_COLORS}"
+zstyle ':completion:*:history-lines' format $'%{\e[2;37m%}  ──────────────────────────────%{\e[0m%}'
+zstyle ':completion:*:default' select-prompt ''
 
 
 # =============================================================================
