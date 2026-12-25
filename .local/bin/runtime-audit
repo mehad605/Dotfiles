@@ -41,18 +41,31 @@ def fmt_mb(n: int) -> str:
     return f"{n / 1024**3:.2f} GiB" if n >= 1024**3 else f"{n / 1024**2:.1f} MiB"
 
 
-def ask_remove(title: str, keep_desc: str, candidates: List[Tuple[Path, str]], report_only: bool) -> int:
+def ask_remove(
+    title: str,
+    keep_desc: str,
+    candidates: List[Tuple[Path, str]],
+    report_only: bool,
+    what_it_is: str,
+    recommendation: str,
+) -> int:
     if not candidates:
         return 0
     print(f"\n[{title}]")
-    print(f"  Active / Keeping: {keep_desc}")
+    print(f"  Active / Keeping : {keep_desc}")
+    print(f"  What this is     : {what_it_is}")
+    print(f"  Recommendation   : {recommendation}")
     freed = 0
     for path, desc in candidates:
         sz = dir_size(path)
-        print(f"  Duplicate/Old: {desc} ({fmt_mb(sz)}) -> {path}")
+        print(f"  -> {desc} ({fmt_mb(sz)})  [{path}]")
         if report_only:
             continue
-        ans = input("  Keep old copy for compatibility, or remove & use latest? [k=keep / r=remove]: ").strip().lower()
+        try:
+            ans = input("     Choice [Enter/k = keep safely, r = remove]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\n  Cancelled.")
+            return freed
         if ans == "r":
             try:
                 if path.is_dir() and not path.is_symlink():
@@ -60,11 +73,11 @@ def ask_remove(title: str, keep_desc: str, candidates: List[Tuple[Path, str]], r
                 else:
                     path.unlink(missing_ok=True)
                 freed += sz
-                print(f"    -> Removed ({fmt_mb(sz)} freed)")
+                print(f"     -> Removed ({fmt_mb(sz)} freed)")
             except OSError as e:
-                print(f"    -> Failed: {e}")
+                print(f"     -> Failed: {e}")
         else:
-            print("    -> Kept.")
+            print("     -> Kept.")
     return freed
 
 
@@ -73,7 +86,7 @@ def main() -> int:
     parser.add_argument("--report", action="store_true", help="Non-interactive report only")
     args = parser.parse_args()
 
-    print("==> Runtime Duplication Audit (zero AI)")
+    print("==> Runtime Duplication Audit (zero AI — nothing deleted unless you type 'r')")
     total_freed = 0
     found_any = False
 
@@ -88,7 +101,14 @@ def main() -> int:
             cands.append((p, p.name))
         if cands:
             found_any = True
-            total_freed += ask_remove("Java JDKs (Gradle vs System)", f"System JDK(s): {', '.join(sys_jdks) or 'none'}", cands, args.report)
+            total_freed += ask_remove(
+                "Java JDKs (Gradle vs System)",
+                f"System JDK(s): {', '.join(sys_jdks) or 'none'}",
+                cands,
+                args.report,
+                "Extra Java copy downloaded by Gradle for older Android/Java builds.",
+                "KEEP (k) if you build Android/Capacitor apps; remove (r) only if all your projects use Java 21.",
+            )
 
     # 2. NVM Node versions
     nvm_dir = HOME / ".nvm/versions/node"
@@ -96,7 +116,14 @@ def main() -> int:
         vers = sorted([p for p in nvm_dir.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
         if len(vers) > 1:
             found_any = True
-            total_freed += ask_remove("Node.js (nvm)", vers[0].name, [(p, p.name) for p in vers[1:]], args.report)
+            total_freed += ask_remove(
+                "Node.js (nvm)",
+                vers[0].name,
+                [(p, p.name) for p in vers[1:]],
+                args.report,
+                "Older Node.js runtime versions stored by NVM alongside your newest version.",
+                "SAFE TO REMOVE (r) unless a specific JS project requires that older Node version.",
+            )
 
     # 3. Gradle bundled Node.js vs NVM/System Node
     gradle_node = HOME / ".gradle/nodejs"
@@ -104,16 +131,34 @@ def main() -> int:
         cands = [(p, p.name) for p in sorted(gradle_node.iterdir()) if p.is_dir()]
         if cands:
             found_any = True
-            total_freed += ask_remove("Node.js (Gradle bundled)", "System/NVM Node", cands, args.report)
+            total_freed += ask_remove(
+                "Node.js (Gradle bundled)",
+                "System/NVM Node",
+                cands,
+                args.report,
+                "Private cached Node.js copy downloaded inside Gradle's build cache.",
+                "SAFE TO REMOVE (r) — Gradle re-downloads it automatically if a build ever needs it again.",
+            )
 
-    # 4. uv managed Pythons vs System Python
+    # 4. uv managed Pythons vs System Python (skip empty symlinks/.temp)
     uv_py_dir = HOME / ".local/share/uv/python"
     if uv_py_dir.exists():
         sys_py = subprocess.run(["python3", "--version"], capture_output=True, text=True).stdout.strip()
-        cands = [(p, p.name) for p in sorted(uv_py_dir.iterdir()) if p.is_dir()]
+        cands = [
+            (p, p.name)
+            for p in sorted(uv_py_dir.iterdir())
+            if p.is_dir() and not p.is_symlink() and not p.name.startswith(".") and dir_size(p) > 1024 * 1024
+        ]
         if cands:
             found_any = True
-            total_freed += ask_remove("Python (uv vs System)", f"System {sys_py}", cands, args.report)
+            total_freed += ask_remove(
+                "Python (uv vs System)",
+                f"System {sys_py}",
+                cands,
+                args.report,
+                "Extra Python version cached by 'uv' alongside your system Python.",
+                "SAFE TO REMOVE (r) unless a Python project pins that exact version (uv re-downloads if needed).",
+            )
 
     # 5. Claude old CLI versions
     claude_dir = HOME / ".local/share/claude/versions"
@@ -121,7 +166,14 @@ def main() -> int:
         vers = sorted([p for p in claude_dir.iterdir() if p.is_file()], key=lambda p: p.stat().st_mtime, reverse=True)
         if len(vers) > 1:
             found_any = True
-            total_freed += ask_remove("Claude CLI versions", vers[0].name, [(p, p.name) for p in vers[1:]], args.report)
+            total_freed += ask_remove(
+                "Claude CLI versions",
+                vers[0].name,
+                [(p, p.name) for p in vers[1:]],
+                args.report,
+                "Previous Claude CLI binary kept as a rollback backup after an update.",
+                "SAFE TO REMOVE (r) if the newest Claude works fine (or keep 1 rollback copy with k).",
+            )
 
     # 6. Rustup toolchains
     rust_dir = HOME / ".rustup/toolchains"
@@ -129,7 +181,14 @@ def main() -> int:
         tcs = sorted([p for p in rust_dir.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
         if len(tcs) > 1:
             found_any = True
-            total_freed += ask_remove("Rustup toolchains", tcs[0].name, [(p, p.name) for p in tcs[1:]], args.report)
+            total_freed += ask_remove(
+                "Rustup toolchains",
+                tcs[0].name,
+                [(p, p.name) for p in tcs[1:]],
+                args.report,
+                "Extra Rust compiler toolchain installed alongside your newest toolchain.",
+                "SAFE TO REMOVE (r) unless a Rust project requires nightly/older toolchain.",
+            )
 
     if not found_any:
         print("  No duplicate runtimes found — everything is clean!")
