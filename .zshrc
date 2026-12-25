@@ -48,10 +48,19 @@ fi
 # Prompt theme
 zinit ice depth=1; zinit light romkatv/powerlevel10k
 
-# UI & Completion Plugins
+# UI & Live Autocomplete Plugins
+# NOTE: zsh-autocomplete manages compinit itself; configure styles before loading.
+zstyle '*:compinit' arguments -D -i -u -C -w
+zstyle ':autocomplete:*' default-context history-incremental-search-backward
+zstyle ':autocomplete:*' min-input 1
+zstyle ':autocomplete:*' delay 0.05
+zstyle ':autocomplete:*' add-semicolon no
+zstyle ':autocomplete:*:*' list-lines 8
+zstyle ':autocomplete:history-incremental-search-backward:*' list-lines 8
+zstyle ':autocomplete:history-search-backward:*' list-lines 10
+
 zinit light zsh-users/zsh-completions
-zinit light zsh-users/zsh-autosuggestions
-zinit light Aloxaf/fzf-tab
+zinit ice depth=1; zinit light marlonrichert/zsh-autocomplete
 
 # Syntax Highlighting MUST be loaded last among UI plugins
 zinit light zsh-users/zsh-syntax-highlighting
@@ -62,15 +71,6 @@ zinit snippet OMZP::git
 zinit snippet OMZP::sudo
 zinit snippet OMZP::archlinux
 zinit snippet OMZP::uv
-
-# Completion System Initialization (cached per 24 hours)
-autoload -Uz compinit
-if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then
-  compinit
-else
-  compinit -C
-fi
-zinit cdreplay -q 2>/dev/null || true
 
 # Powerlevel10k config
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
@@ -105,9 +105,6 @@ setopt hist_verify           # Don't execute immediately upon history expansion 
 # =============================================================================
 zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
 zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
-zstyle ':completion:*' menu no
-zstyle ':fzf-tab:complete:cd:*' fzf-preview 'ls --color=always $realpath'
-zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'ls --color=always $realpath'
 
 
 # =============================================================================
@@ -121,6 +118,21 @@ bindkey '^p' history-beginning-search-backward-end
 bindkey '^n' history-beginning-search-forward-end
 bindkey '^[w' kill-region
 bindkey ' ' magic-space
+
+# Live autocomplete menu navigation
+bindkey '^I' menu-complete                        # Tab: insert/cycle top live match
+bindkey '^[[Z' reverse-menu-complete              # Shift+Tab: cycle backward
+bindkey -M menuselect '^I' menu-complete
+bindkey -M menuselect '^[[Z' reverse-menu-complete
+bindkey -M menuselect '^[[D' .backward-char '^[OD' .backward-char
+bindkey -M menuselect '^[[C' .forward-char  '^[OC' .forward-char
+
+# Ctrl + Up / Down: step cleanly back/forward one command in full history
+# (works even while typing with the live autocomplete menu open)
+bindkey '^[[1;5A' up-history
+bindkey '^[[1;5B' down-history
+bindkey -M menuselect '^[[1;5A' up-history
+bindkey -M menuselect '^[[1;5B' down-history
 
 # Navigation keybindings
 bindkey "^[[1;5C" forward-word      # Ctrl + Right
