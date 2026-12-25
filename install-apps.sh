@@ -33,6 +33,7 @@ CORE_PKGS=(
 DESKTOP_PKGS=(
   awww matugen papirus-icon-theme
   kitty nautilus rofi cliphist wl-clipboard wl-clip-persist
+  gtk-layer-shell python-gobject python-cairo
   flameshot grim slurp pwvucontrol qpwgraph
   zathura zathura-pdf-mupdf zathura-cb loupe imv meld fsearch
   localsend syncthing kdeconnect
