@@ -15,31 +15,8 @@ set -euo pipefail
 
 DOT="${DOT:-$HOME/Dotfiles}"
 
-echo "==> 1. Installing required Arch/CachyOS packages..."
-sudo pacman -S --needed --noconfirm \
-  stow \
-  awww \
-  matugen \
-  papirus-icon-theme \
-  python-pyqt6 \
-  python-pillow \
-  qt6-wayland \
-  powertop \
-  thermald \
-  networkmanager \
-  upower \
-  eza \
-  ddcutil \
-  git \
-  curl \
-  unzip
-
-# Optional ASUS / NVIDIA laptop helpers (install if present in repos)
-for opt in asusctl envycontrol; do
-  if pacman -Si "$opt" >/dev/null 2>&1; then
-    sudo pacman -S --needed --noconfirm "$opt"
-  fi
-done
+echo "==> 1. Installing curated software (latest versions + dependencies)..."
+"$DOT/install-apps.sh" "$@"
 
 echo "==> 2. Installing MoreWaita icon theme..."
 if [ ! -d "$HOME/.local/share/icons/MoreWaita" ]; then

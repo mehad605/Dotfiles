@@ -8,7 +8,15 @@ Personal restore guide and command cheat sheet. Everything here is GNU Stow-read
 
 ```bash
 git clone https://github.com/mehad605/Dotfiles ~/Dotfiles
-~/Dotfiles/bootstrap.sh
+~/Dotfiles/bootstrap.sh            # Full restore (all apps + dotfiles + /etc/ power configs)
+# or:
+~/Dotfiles/bootstrap.sh --minimal  # Core setup only (skips Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+```
+
+To install/update just the curated apps later:
+
+```bash
+~/Dotfiles/install-apps.sh
 ```
 
 If you only need to re-link your home dotfiles (no package install or `/etc/` copy):

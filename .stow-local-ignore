@@ -3,6 +3,7 @@
 ^/\.stow-local-ignore$
 ^/system
 ^/bootstrap\.sh$
+^/install-apps\.sh$
 ^/setup-cosmic-rice\.sh$
 ^/\.zshrc\.save$
 ^/README\.md$
