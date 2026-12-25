@@ -135,12 +135,16 @@ fi
 echo "==> 7. Applying Brave VA-API flags, sanitized UI defaults & syncing personal GitHub extensions..."
 "$HOME/.local/bin/brave-apply-config" || true
 
-echo "==> 8. Fetching aesthetic-wallpapers into default Pictures directory..."
+echo "==> 8. Fetching aesthetic-wallpapers (static images only, skipping GIFs)..."
 PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")"
 WALL_TARGET="$PIC_DIR/Wallpapers/aesthetic-wallpapers"
 if [ ! -d "$WALL_TARGET" ] && [ ! -d "$HOME/Shared_Storage/Pictures/Wallpapers/aesthetic-wallpapers" ]; then
   mkdir -p "$(dirname "$WALL_TARGET")"
-  git clone --depth 1 https://github.com/D3Ext/aesthetic-wallpapers.git "$WALL_TARGET" || true
+  if git clone --depth 1 --filter=blob:none --no-checkout https://github.com/D3Ext/aesthetic-wallpapers.git "$WALL_TARGET"; then
+    git -C "$WALL_TARGET" sparse-checkout set --no-cone '/images/*' '!*.gif' '!*.GIF' \
+      && git -C "$WALL_TARGET" checkout || true
+    find "$WALL_TARGET" -type f -iname '*.gif' -delete 2>/dev/null || true
+  fi
 else
   echo "  aesthetic-wallpapers already present."
 fi

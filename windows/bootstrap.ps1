@@ -268,13 +268,18 @@ if ($HardenPrivacy) {
 }
 
 # ---------------------------------------------------------------------------
-# 9. Fetch aesthetic-wallpapers into default Pictures folder
+# 9. Fetch aesthetic-wallpapers (static images only, skipping GIFs)
 # ---------------------------------------------------------------------------
-Write-Host "==> 9. Fetching aesthetic-wallpapers into Pictures\Wallpapers..." -ForegroundColor Cyan
+Write-Host "==> 9. Fetching aesthetic-wallpapers into Pictures\Wallpapers (excluding GIFs)..." -ForegroundColor Cyan
 $WallTarget = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Wallpapers\aesthetic-wallpapers"
 if (-not (Test-Path $WallTarget) -and (Get-Command git -ErrorAction SilentlyContinue)) {
     New-Item -ItemType Directory -Path (Split-Path $WallTarget) -Force | Out-Null
-    git clone --depth 1 https://github.com/D3Ext/aesthetic-wallpapers.git $WallTarget
+    git clone --depth 1 --filter=blob:none --no-checkout https://github.com/D3Ext/aesthetic-wallpapers.git $WallTarget
+    if ($LASTEXITCODE -eq 0) {
+        git -C $WallTarget sparse-checkout set --no-cone '/images/*' '!*.gif' '!*.GIF'
+        git -C $WallTarget checkout
+        Get-ChildItem -Path $WallTarget -Recurse -Filter *.gif -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
 } else {
     Write-Host "  aesthetic-wallpapers already present (or git missing)."
 }
