@@ -63,14 +63,18 @@ from PyQt6.QtWidgets import (
 # Paths & Constants
 # ---------------------------------------------------------------------------
 def _default_wallpaper_dir() -> Path:
-    for cand in (
-        Path.home() / "Shared_Storage/Pictures/Wallpapers",
-        Path.home() / "Pictures/Wallpapers",
-        Path.home() / "Wallpapers",
-    ):
+    cands = [Path.home() / "Shared_Storage/Pictures/Wallpapers"]
+    try:
+        pic = subprocess.check_output(["xdg-user-dir", "PICTURES"], stderr=subprocess.DEVNULL, text=True).strip()
+        if pic:
+            cands.append(Path(pic) / "Wallpapers")
+    except Exception:
+        pass
+    cands.extend([Path.home() / "Pictures/Wallpapers", Path.home() / "Wallpapers"])
+    for cand in cands:
         if cand.exists():
             return cand
-    return Path.home() / "Pictures/Wallpapers"
+    return cands[1] if len(cands) > 1 else Path.home() / "Pictures/Wallpapers"
 
 
 DEFAULT_WALLPAPER_DIR = _default_wallpaper_dir()

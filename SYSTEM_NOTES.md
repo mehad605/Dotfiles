@@ -41,7 +41,11 @@
 
 ---
 
-## 4. Brave Browser Extension Automation
+## 4. Brave Browser Extension Automation & Audio Routing
+- **Audio Routing (PipeWire — CLI + Visual):**
+  - **CLI (`~/.local/bin/audio-ctl`):** `audio-ctl status`, `audio-ctl dual on|off` (simultaneous wired + Bluetooth via `module-combine-sink`), `audio-ctl route <app> <sink>` (send different apps to different outputs), `audio-ctl default <sink>`.
+  - **Visual:** `qpwgraph` (drag-and-drop PipeWire patchbay with saved presets) + `pwvucontrol` (per-app playback dropdown & latency offset).
+- **Wallpapers (`bootstrap.sh`):** Automatically clones `https://github.com/D3Ext/aesthetic-wallpapers` into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if not already present.
 - **Web Store (18 extensions):** `/etc/brave/policies/managed/extensions.json` (`installation_mode: "normal_installed"` — auto-installs silently on fresh machine, still removable in Brave UI).
 - **Local GitHub Extensions (5 repos):** `~/.config/brave-local-extensions.json` + `~/.local/bin/brave-sync-extensions` → clones into `~/.local/share/brave-extensions/` and writes `--load-extension=...` into `~/.config/brave-flags.conf`.
 - **If an extension causes Brave issues:** Remove it from `~/.config/brave-local-extensions.json` and re-run `brave-sync-extensions` (or edit `~/.config/brave-flags.conf`).

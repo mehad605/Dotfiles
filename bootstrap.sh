@@ -76,6 +76,7 @@ chmod +x \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
   "$DOT/.local/bin/brave-sync-extensions" \
+  "$DOT/.local/bin/audio-ctl" \
   "$DOT/.local/bin/runtime-audit" \
   "$DOT/.local/bin/system-explain" \
   "$DOT/.local/bin/add-wifi" \
@@ -129,6 +130,16 @@ fi
 
 echo "==> 7. Syncing personal GitHub Brave extensions..."
 "$HOME/.local/bin/brave-sync-extensions" || true
+
+echo "==> 8. Fetching aesthetic-wallpapers into default Pictures directory..."
+PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")"
+WALL_TARGET="$PIC_DIR/Wallpapers/aesthetic-wallpapers"
+if [ ! -d "$WALL_TARGET" ] && [ ! -d "$HOME/Shared_Storage/Pictures/Wallpapers/aesthetic-wallpapers" ]; then
+  mkdir -p "$(dirname "$WALL_TARGET")"
+  git clone --depth 1 https://github.com/D3Ext/aesthetic-wallpapers.git "$WALL_TARGET" || true
+else
+  echo "  aesthetic-wallpapers already present."
+fi
 
 echo ""
 echo "==> Done! Run 'system-explain' to verify every active optimization."

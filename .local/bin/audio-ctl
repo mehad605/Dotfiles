@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""
+Clean PipeWire Audio Control CLI (`audio-ctl`) for humans & AI agents.
+Commands:
+  audio-ctl status                   List all output sinks, playing apps & dual-sink state
+  audio-ctl dual on|off              Toggle simultaneous output (Wired + Bluetooth)
+  audio-ctl default <sink-match>     Switch default output sink by ID or partial name
+  audio-ctl route <app> <sink>       Route a playing app stream to a specific output sink
+
+Visual companion: `qpwgraph` (drag-and-drop patchbay) & `pwvucontrol` (per-app mixer).
+Full docs: ~/Dotfiles/SYSTEM_NOTES.md
+"""
+
+import json
+import subprocess
+import sys
+from typing import List, Tuple
+
+
+def _pactl_json(what: str) -> list:
+    out = subprocess.check_output(["pactl", "-f", "json", "list", what], text=True)
+    return json.loads(out)
+
+
+def _get_default_sink() -> str:
+    return subprocess.check_output(["pactl", "get-default-sink"], text=True).strip()
+
+
+def _match_sink(query: str, sinks: list) -> dict:
+    q = query.lower()
+    for s in sinks:
+        if str(s.get("index")) == query or s.get("name", "").lower() == q:
+            return s
+    for s in sinks:
+        hay = f"{s.get('name', '')} {s.get('description', '')}".lower()
+        if q in hay:
+            return s
+    raise ValueError(f"No output sink matching '{query}'")
+
+
+def cmd_status() -> int:
+    sinks = _pactl_json("sinks")
+    inputs = _pactl_json("sink-inputs")
+    default = _get_default_sink()
+    sink_by_idx = {s["index"]: s for s in sinks}
+
+    print("=== OUTPUT DEVICES (SINKS) ===")
+    dual_active = False
+    for s in sinks:
+        mark = "*" if s["name"] == default else " "
+        if s["name"] == "dual_out":
+            dual_active = True
+        mute = " [MUTED]" if s.get("mute") else ""
+        print(f" {mark} [{s['index']}] {s.get('description', s['name'])}{mute}")
+        print(f"       name: {s['name']}")
+
+    print(f"\nDual Output (Wired+BT): {'ACTIVE' if dual_active else 'OFF'}")
+    print("\n=== PLAYING APP STREAMS ===")
+    if not inputs:
+        print("  (no active audio streams)")
+    for inp in inputs:
+        props = inp.get("properties", {})
+        app = props.get("application.name") or props.get("media.name") or "unknown"
+        media = props.get("media.name", "")
+        s_idx = inp.get("sink")
+        s_desc = sink_by_idx.get(s_idx, {}).get("description", f"sink#{s_idx}")
+        extra = f" — {media}" if media and media != app else ""
+        print(f"  [{inp['index']}] {app}{extra}  ==>  {s_desc}")
+    return 0
+
+
+def cmd_dual(mode: str) -> int:
+    if mode == "on":
+        sinks = _pactl_json("sinks")
+        if any(s["name"] == "dual_out" for s in sinks):
+            print("Dual Output sink is already active.")
+        else:
+            subprocess.run(
+                [
+                    "pactl",
+                    "load-module",
+                    "module-combine-sink",
+                    "sink_name=dual_out",
+                    'sink_properties=device.description="Dual_Output_(Wired+BT)"',
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+        subprocess.run(["pactl", "set-default-sink", "dual_out"], check=True)
+        # Move any currently playing streams to dual_out
+        for inp in _pactl_json("sink-inputs"):
+            subprocess.run(["pactl", "move-sink-input", str(inp["index"]), "dual_out"], stderr=subprocess.DEVNULL)
+        print("Dual Output ON — audio is now mirrored to all connected outputs (select/adjust in pwvucontrol or qpwgraph).")
+        return 0
+    if mode == "off":
+        res = subprocess.run(["pactl", "unload-module", "module-combine-sink"], stderr=subprocess.DEVNULL)
+        print("Dual Output OFF." if res.returncode == 0 else "Dual Output was not active.")
+        return 0
+    print("Usage: audio-ctl dual on|off", file=sys.stderr)
+    return 1
+
+
+def cmd_default(query: str) -> int:
+    sinks = _pactl_json("sinks")
+    target = _match_sink(query, sinks)
+    subprocess.run(["pactl", "set-default-sink", target["name"]], check=True)
+    print(f"Default output -> [{target['index']}] {target.get('description', target['name'])}")
+    return 0
+
+
+def cmd_route(app_query: str, sink_query: str) -> int:
+    sinks = _pactl_json("sinks")
+    inputs = _pactl_json("sink-inputs")
+    target = _match_sink(sink_query, sinks)
+    aq = app_query.lower()
+    matched = []
+    for inp in inputs:
+        props = inp.get("properties", {})
+        hay = f"{inp.get('index')} {props.get('application.name', '')} {props.get('media.name', '')}".lower()
+        if str(inp.get("index")) == app_query or aq in hay:
+            subprocess.run(["pactl", "move-sink-input", str(inp["index"]), target["name"]], check=True)
+            matched.append(props.get("application.name") or f"stream#{inp['index']}")
+    if not matched:
+        print(f"No active playing stream matching '{app_query}'. Run `audio-ctl status` to list streams.", file=sys.stderr)
+        return 1
+    print(f"Routed {', '.join(matched)} -> {target.get('description', target['name'])}")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    sub = sys.argv[1].lower()
+    try:
+        if sub == "status":
+            return cmd_status()
+        if sub == "dual" and len(sys.argv) == 3:
+            return cmd_dual(sys.argv[2].lower())
+        if sub == "default" and len(sys.argv) >= 3:
+            return cmd_default(" ".join(sys.argv[2:]))
+        if sub == "route" and len(sys.argv) >= 4:
+            return cmd_route(sys.argv[2], " ".join(sys.argv[3:]))
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(__doc__.strip(), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
