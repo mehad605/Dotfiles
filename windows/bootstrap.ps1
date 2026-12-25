@@ -31,6 +31,8 @@ param(
     [switch]$HardenPrivacy,
     [switch]$Check,
     [switch]$Yes,
+    [switch]$NoTui,
+    [switch]$Demo,
     [switch]$ResetState
 )
 
@@ -444,26 +446,150 @@ function Invoke-DriftMode {
 }
 
 # ---------------------------------------------------------------------------
+# Aesthetic ANSI TUI Dashboard (Zero External Modules — Live Speed, ETA & %)
+# ---------------------------------------------------------------------------
+$script:TuiSteps = @(
+    @{ Key = "apps";            Title = "Fast winget Setup & Curated Apps";                 Weight = 45; Status = "pending"; Dur = 0.0 },
+    @{ Key = "brave_policies";  Title = "Brave Debloat, Energy Saver & Web Store Policies"; Weight = 8;  Status = "pending"; Dur = 0.0 },
+    @{ Key = "parallel_repos";  Title = "Parallel GitHub Brave Extensions & Wallpapers";    Weight = 25; Status = "pending"; Dur = 0.0 },
+    @{ Key = "brave_defaults";  Title = "Sanitized Brave UI & Adblock Defaults";            Weight = 7;  Status = "pending"; Dur = 0.0 },
+    @{ Key = "runtime_power";   Title = "Gradle Single-JDK, uv & Battery CPU Turbo OFF";    Weight = 7;  Status = "pending"; Dur = 0.0 },
+    @{ Key = "profile_cleaner"; Title = "PowerShell Live Profile, Cleaner Task & Privacy";  Weight = 8;  Status = "pending"; Dur = 0.0 }
+)
+$script:TuiLogs = [System.Collections.Generic.List[string]]::new()
+$script:TuiStart = Get-Date
+$script:LastRxBytes = 0
+$script:LastRxTime = Get-Date
+$script:NetSpeedBps = 0.0
+
+function Get-WinNetRxBytes {
+    try {
+        $sum = (Get-NetAdapterStatistics -ErrorAction SilentlyContinue | Measure-Object -Property ReceivedBytes -Sum).Sum
+        return [int64]($sum ?? 0)
+    } catch { return 0 }
+}
+
+function Format-Duration([double]$Sec) {
+    $s = [math]::Max(0, [int]$Sec)
+    $m = [math]::Floor($s / 60); $r = $s % 60
+    return ("{0:00}m {1:00}s" -f $m, $r)
+}
+
+function Format-Speed([double]$Bps) {
+    if ($Bps -ge 1MB) { return ("{0,5:N2} MB/s" -f ($Bps / 1MB)) }
+    if ($Bps -ge 1KB) { return ("{0,5:N1} KB/s" -f ($Bps / 1KB)) }
+    return ("{0,5:N0} B/s " -f $Bps)
+}
+
+function Render-WinTui([string]$ActiveNote = "") {
+    if ($NoTui) { return }
+    if ($ActiveNote) {
+        $script:TuiLogs.Add($ActiveNote)
+        while ($script:TuiLogs.Count -gt 6) { $script:TuiLogs.RemoveAt(0) }
+    }
+    $now = Get-Date
+    $dt = ($now - $script:LastRxTime).TotalSeconds
+    if ($dt -ge 0.4) {
+        $rx = Get-WinNetRxBytes
+        $delta = [math]::Max(0, $rx - $script:LastRxBytes)
+        $script:NetSpeedBps = ($delta / $dt) * 0.65 + $script:NetSpeedBps * 0.35
+        $script:LastRxBytes = $rx; $script:LastRxTime = $now
+    }
+
+    $totalW = ($script:TuiSteps | Measure-Object -Property Weight -Sum).Sum
+    $doneW = 0.0
+    $doneCnt = 0
+    foreach ($st in $script:TuiSteps) {
+        if ($st.Status -in @("done", "skipped")) { $doneW += $st.Weight; $doneCnt++ }
+        elseif ($st.Status -eq "running") { $doneW += $st.Weight * 0.45 }
+    }
+    $pct = [math]::Min(100.0, ($doneW / [math]::Max(1, $totalW)) * 100.0)
+    $elapsed = ($now - $script:TuiStart).TotalSeconds
+    $etaStr = if ($pct -ge 99.5) { "00m 00s" } elseif ($pct -gt 4.0) { "~" + (Format-Duration ($elapsed * (100.0 - $pct) / $pct)) } else { "estimating..." }
+
+    $e = [char]27
+    $rst = "$e[0m"; $b = "$e[1m"; $acc = "$e[38;2;180;190;254m"; $grn = "$e[38;2;166;227;161m"
+    $ylw = "$e[38;2;249;226;175m"; $cyn = "$e[38;2;137;220;235m"; $sub = "$e[38;2;155;162;186m"
+    $mut = "$e[38;2;104;110;132m"; $brd = "$e[38;2;88;91;112m"; $txt = "$e[38;2;230;232;245m"
+
+    $barW = 46
+    $filled = [int][math]::Round(($pct / 100.0) * $barW)
+    $bar = "$acc" + ("#" * $filled) + "$mut" + ("-" * ($barW - $filled)) + "$rst"
+
+    $buf = @()
+    $buf += "$brd+--- $b${acc}my-rig$rst $sub(Windows 10/11 Setup Engine)$brd -------------------------------+$rst"
+    $buf += ("$brd|$rst  [$bar]  $b$txt{0,5:N1}%$rst  ($cyn$doneCnt/$($script:TuiSteps.Count)$rst)" -f $pct)
+    $buf += "$brd|$rst  ${sub}Elapsed:$rst $txt$(Format-Duration $elapsed)$rst  $mut|$rst  ${sub}Remaining:$rst $ylw$etaStr$rst  $mut|$rst  ${sub}Speed:$rst $grn$(Format-Speed $script:NetSpeedBps)$rst"
+    $buf += "$brd+--- ${sub}PIPELINE$brd ------------------------------------------------------------+$rst"
+    $i = 1
+    foreach ($st in $script:TuiSteps) {
+        $mark = switch ($st.Status) {
+            "done"    { "${grn}[OK]$rst" }
+            "skipped" { "${cyn}[>>]$rst" }
+            "running" { "${ylw}[..]$rst" }
+            default   { "${mut}[  ]$rst" }
+        }
+        $dur = if ($st.Status -eq "done") { "$mut($([math]::Round($st.Dur,1))s)$rst" } elseif ($st.Status -eq "skipped") { "${cyn}resumed$rst" } else { "" }
+        $buf += ("$brd|$rst  $mark $i. {0,-52} $dur" -f $st.Title)
+        $i++
+    }
+    $buf += "$brd+--- ${sub}LIVE ACTIVITY$brd -------------------------------------------------------+$rst"
+    for ($j = 0; $j -lt 6; $j++) {
+        $ln = if ($j -lt $script:TuiLogs.Count) { "  > " + $script:TuiLogs[$j] } else { "" }
+        $buf += "$brd|$rst $sub$ln$rst"
+    }
+    $buf += "$brd+--- ${mut}Ctrl+C safely pauses (auto-resumes next run)$brd -----------------------+$rst"
+
+    [Console]::Write("$e[2J$e[H" + ($buf -join "`n") + "`n")
+}
+
+# ---------------------------------------------------------------------------
 # Main Entrypoint
 # ---------------------------------------------------------------------------
-Write-Host "==> my-rig Windows Bootstrap (Repo: $RepoRoot | Admin: $IsAdmin)" -ForegroundColor Cyan
+$script:LastRxBytes = Get-WinNetRxBytes
+$script:LastRxTime = Get-Date
+
+if ($Demo) {
+    foreach ($st in $script:TuiSteps) {
+        $st.Status = "running"
+        Render-WinTui "Simulating: $($st.Title)..."
+        Start-Sleep -Milliseconds 350
+        $st.Status = "done"; $st.Dur = 0.4
+    }
+    Render-WinTui "Demo complete!"
+    exit 0
+}
 
 if ($Check -or (Test-StepDone "__completed__")) {
+    Write-Host "==> my-rig Windows Bootstrap (Repo: $RepoRoot | Admin: $IsAdmin)" -ForegroundColor Cyan
     Invoke-DriftMode
     exit 0
 }
 
+foreach ($st in $script:TuiSteps) {
+    if (Test-StepDone $st.Key) { $st.Status = "skipped" }
+}
+
 function Invoke-CheckpointedStep([string]$Key, [string]$Label, [scriptblock]$Body) {
+    $entry = $script:TuiSteps | Where-Object { $_.Key -eq $Key } | Select-Object -First 1
     if (Test-StepDone $Key) {
-        Write-Host "==> [SKIP - already completed] $Label" -ForegroundColor DarkGray
+        if ($entry) { $entry.Status = "skipped" }
+        if ($NoTui) { Write-Host "==> [SKIP - already completed] $Label" -ForegroundColor DarkGray }
+        else { Render-WinTui "Skipped (already done): $Label" }
         return
     }
-    Write-Host "==> [RUN] $Label" -ForegroundColor Cyan
+    $t0 = Get-Date
+    if ($entry) { $entry.Status = "running" }
+    if ($NoTui) { Write-Host "==> [RUN] $Label" -ForegroundColor Cyan }
+    else { Render-WinTui "Running: $Label" }
     & $Body
     Set-StepDone $Key
+    if ($entry) { $entry.Status = "done"; $entry.Dur = ((Get-Date) - $t0).TotalSeconds }
+    Render-WinTui "Completed: $Label"
 }
 
 try {
+    Render-WinTui "Initialized my-rig Windows Bootstrap (Admin: $IsAdmin)"
     Invoke-CheckpointedStep "apps"            "1/6 Fast winget setup & missing curated apps"         { Step-InstallApps }
     Invoke-CheckpointedStep "brave_policies"  "2/6 Brave debloat, Energy Saver & Web Store policies" { Step-BravePolicies }
     Invoke-CheckpointedStep "parallel_repos"  "3/6 Parallel GitHub Brave extensions & wallpapers"    { Step-ParallelRepos }
@@ -472,6 +598,7 @@ try {
     Invoke-CheckpointedStep "profile_cleaner" "6/6 PowerShell live profile, cleaner task & privacy"  { Step-ProfileAndCleaner; Step-Privacy }
 
     Set-StepDone "__completed__"
+    Render-WinTui "All setup steps finished cleanly!"
     Write-Host "`n==> Windows Bootstrap Complete! Checkpoint saved (re-runs will only check for drift)." -ForegroundColor Green
     Write-Host "    Commands in new terminals: clean-preview, clean-system, runtime-audit, privacy-audit" -ForegroundColor Gray
 } catch {

@@ -14,11 +14,13 @@
 #     pacman/dnf parallel downloads, and runs independent git/asset fetches in parallel.
 #
 # Usage:
-#   ./bootstrap.sh              # Full restore / resume / drift check
+#   ./bootstrap.sh              # Full restore / resume / drift check (launches TUI on TTY)
 #   ./bootstrap.sh --universal  # DE-agnostic universal optimizations ONLY
 #   ./bootstrap.sh --minimal    # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
 #   ./bootstrap.sh --check      # Read-only drift & status audit (makes zero changes)
 #   ./bootstrap.sh --yes        # Auto-confirm drift repairs without prompting
+#   ./bootstrap.sh --no-tui     # Plain scrolling text output instead of TUI dashboard
+#   ./bootstrap.sh --demo       # Preview the live TUI dashboard without changing the system
 #   ./bootstrap.sh --reset-state # Clear checkpoint state and run from step 1
 # =============================================================================
 
@@ -33,16 +35,23 @@ MINIMAL=0
 CHECK_ONLY=0
 AUTO_YES=0
 RESET_STATE=0
+NO_TUI=0
+DEMO_TUI=0
+RUN_SINGLE_STEP=""
 APP_ARGS=()
+PASS_ARGS=()
 
-for arg in "$@"; do
-  case "$arg" in
-    --universal)   UNIVERSAL_ONLY=1 ;;
-    --minimal)     MINIMAL=1; APP_ARGS+=("--minimal") ;;
-    --check)       CHECK_ONLY=1 ;;
-    --yes|-y)      AUTO_YES=1 ;;
-    --reset-state) RESET_STATE=1 ;;
-    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --universal)   UNIVERSAL_ONLY=1; PASS_ARGS+=("--universal"); shift ;;
+    --minimal)     MINIMAL=1; APP_ARGS+=("--minimal"); PASS_ARGS+=("--minimal"); shift ;;
+    --check)       CHECK_ONLY=1; shift ;;
+    --yes|-y)      AUTO_YES=1; shift ;;
+    --no-tui)      NO_TUI=1; shift ;;
+    --demo)        DEMO_TUI=1; shift ;;
+    --reset-state) RESET_STATE=1; shift ;;
+    --run-step)    RUN_SINGLE_STEP="${2:-}"; shift 2 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
@@ -428,14 +437,49 @@ run_drift_mode() {
 # ---------------------------------------------------------------------------
 # Main Entrypoint
 # ---------------------------------------------------------------------------
-echo "==> my-rig Linux Bootstrap | Desktop: ${XDG_CURRENT_DESKTOP:-unknown} | Mode: $([ "$IS_COSMIC" -eq 1 ] && echo 'COSMIC + Universal' || echo 'Universal (DE-agnostic)')"
+MODE_LABEL="$( [ "$IS_COSMIC" -eq 1 ] && echo 'COSMIC + Universal' || echo 'Universal (DE-agnostic)' )"
+
+# Demo mode: preview the live TUI dashboard safely with zero system modifications
+if [ "$DEMO_TUI" -eq 1 ]; then
+  DOT="$DOT" MY_RIG_MODE_LABEL="$MODE_LABEL (Demo Preview)" exec python3 "$DOT/tui_runner.py" --demo
+fi
+
+# Single-step worker mode (invoked internally by tui_runner.py)
+if [ -n "$RUN_SINGLE_STEP" ]; then
+  case "$RUN_SINGLE_STEP" in
+    packages)        step_packages ;;
+    stow)            step_stow ;;
+    parallel_assets) step_parallel_assets ;;
+    etc_configs)     step_etc_configs ;;
+    sys_services)    step_sys_services ;;
+    user_and_brave)  step_user_services; step_brave_config ;;
+    *) echo "Unknown step: $RUN_SINGLE_STEP" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
+echo "==> my-rig Linux Bootstrap | Desktop: ${XDG_CURRENT_DESKTOP:-unknown} | Mode: $MODE_LABEL"
 
 if [ "$CHECK_ONLY" -eq 1 ] || state_is_done "__completed__"; then
   run_drift_mode
   exit 0
 fi
 
-# Fresh or Resumed Run (checkpointed step by step)
+# Launch aesthetic TUI dashboard automatically on interactive terminals
+if [ "$NO_TUI" -eq 0 ] && [ -t 1 ] && [ -x "$DOT/tui_runner.py" ] && command -v python3 >/dev/null 2>&1; then
+  echo "==> Authenticating sudo once before launching live TUI dashboard..."
+  sudo -v
+  # Keep sudo credential fresh cleanly while TUI runs
+  ( while true; do sleep 50; sudo -n true 2>/dev/null || exit; done ) &
+  SUDO_KEEPALIVE_PID=$!
+  trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
+  DOT="$DOT" MY_RIG_MODE_LABEL="$MODE_LABEL" python3 "$DOT/tui_runner.py" "${PASS_ARGS[@]}"
+  rc=$?
+  kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+  exit $rc
+fi
+
+# Plain-text fallback (--no-tui or non-interactive pipe)
 run_step() {
   local key="$1"
   local label="$2"

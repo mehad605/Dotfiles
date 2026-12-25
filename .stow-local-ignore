@@ -4,6 +4,7 @@
 ^/system
 ^/windows
 ^/bootstrap\.sh$
+^/tui_runner\.py$
 ^/install-apps\.sh$
 ^/setup-cosmic-rice\.sh$
 ^/\.zshrc\.save$

@@ -15,6 +15,8 @@ git clone https://github.com/mehad605/my-rig ~/my-rig
 ~/my-rig/bootstrap.sh --universal   # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
 ~/my-rig/bootstrap.sh --minimal     # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
 ~/my-rig/bootstrap.sh --check       # Read-only drift & status check (shows uninstalled apps / changed configs)
+~/my-rig/bootstrap.sh --demo        # Preview the live TrueColor TUI dashboard safely (no changes)
+~/my-rig/bootstrap.sh --no-tui      # Plain scrolling text mode instead of the live TUI
 ~/my-rig/bootstrap.sh --reset-state # Clear saved checkpoint and run from step 1
 ```
 
@@ -63,6 +65,7 @@ cd $HOME\my-rig
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (auto-resumes; multi-run drift check)
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Demo            # Preview the live TUI dashboard safely
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat
 ```
 
