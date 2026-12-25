@@ -1050,10 +1050,11 @@ class CosmicClipPopup(Gtk.Window):
         self.del_btn.connect("clicked", lambda _: self._delete_selected())
         act_row.pack_start(self.del_btn, False, False, 0)
 
-        copy_btn = Gtk.Button(label="Copy ↵")
+        copy_btn = Gtk.Button(label="Paste ↵")
         copy_btn.set_name("copy-btn")
         copy_btn.set_can_focus(False)
-        copy_btn.connect("clicked", lambda _: self._copy_selected())
+        copy_btn.set_tooltip_text("Enter: Auto-paste (Ctrl+V)  ·  Shift+Enter: Terminal paste (Ctrl+Shift+V)  ·  Ctrl+Enter: Copy only")
+        copy_btn.connect("clicked", lambda _: self._copy_selected("normal"))
         act_row.pack_end(copy_btn, False, False, 0)
 
         pv_box.pack_end(act_row, False, False, 0)
@@ -1061,7 +1062,7 @@ class CosmicClipPopup(Gtk.Window):
         split.pack_end(preview_overlay, False, False, 0)
 
         # 5. Ultra-slim Footer Hint Bar
-        hint = Gtk.Label(label="↑/↓ Nav  ·  Enter Copy  ·  Alt+1..9 Quick  ·  Tab Filter  ·  Ctrl+P Pin  ·  Del Remove  ·  Esc / Click Outside Close")
+        hint = Gtk.Label(label="↑/↓ Nav  ·  ↵ Paste  ·  ⇧↵ Term Paste  ·  ^↵ Copy  ·  Alt+1..9  ·  Tab Filter  ·  ^P Pin  ·  Del  ·  Esc")
         hint.set_name("footer-hint")
         hint.set_halign(Gtk.Align.CENTER)
         body.pack_end(hint, False, False, 0)
@@ -1435,7 +1436,7 @@ class CosmicClipPopup(Gtk.Window):
         idx = (ids.index(self.active_filter) + step) % len(ids)
         self._set_filter(ids[idx])
 
-    def _copy_item(self, it: dict) -> None:
+    def _copy_item(self, it: dict, paste_mode: str = "normal", paste_delay: float = 0.08) -> None:
         if it["kind"] == "image":
             data = it["img_bytes"] or decode_cliphist_bytes(it["id"])
         else:
@@ -1446,26 +1447,41 @@ class CosmicClipPopup(Gtk.Window):
                 txt = it["preview"]
             data = txt.encode("utf-8")
 
-        if data:
-            try:
-                proc = subprocess.Popen(
-                    ["wl-copy"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-                if proc.stdin:
-                    proc.stdin.write(data)
-                    proc.stdin.close()
-            except Exception:
-                pass
+        # Close the EXCLUSIVE layer-shell overlay FIRST so Wayland releases
+        # keyboard focus (allowing both wl-copy to register immediately and
+        # focus to return cleanly to the underlying app before auto-paste).
         self.quit_cleanly()
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
 
-    def _copy_selected(self) -> None:
+        if not data:
+            return
+
+        # Write payload to a private runtime temp file and let a tiny detached
+        # helper run wl-copy -> brief settle -> ydotool paste -> unlink.
+        try:
+            tmp_path = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"cosmic-clip-paste-{os.getpid()}.bin"
+            tmp_path.write_bytes(data)
+            paste_cmd = ""
+            if paste_mode == "normal":
+                paste_cmd = f" && sleep {paste_delay:.2f} && ydotool key 29:1 47:1 47:0 29:0"
+            elif paste_mode == "terminal":
+                paste_cmd = f" && sleep {paste_delay:.2f} && ydotool key 29:1 42:1 47:1 47:0 42:0 29:0"
+            cmd = f'sleep 0.04 && wl-copy < "{tmp_path}"{paste_cmd}; rm -f "{tmp_path}"'
+            subprocess.Popen(
+                ["sh", "-c", cmd],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except Exception:
+            pass
+
+    def _copy_selected(self, paste_mode: str = "normal") -> None:
         it = self._get_selected_item()
         if it is not None:
-            self._copy_item(it)
+            self._copy_item(it, paste_mode=paste_mode)
 
     def _toggle_pin_selected(self) -> None:
         it = self._get_selected_item()
@@ -1554,7 +1570,12 @@ class CosmicClipPopup(Gtk.Window):
             return True
 
         if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            self._copy_selected()
+            if ctrl:
+                self._copy_selected("none")
+            elif shift:
+                self._copy_selected("terminal")
+            else:
+                self._copy_selected("normal")
             return True
 
         if key == Gdk.KEY_Tab:
@@ -1574,11 +1595,11 @@ class CosmicClipPopup(Gtk.Window):
             self._delete_selected()
             return True
 
-        # Alt+1..9 instant quick-copy
+        # Alt+1..9 instant quick-paste
         if alt and Gdk.KEY_1 <= key <= Gdk.KEY_9:
             idx = key - Gdk.KEY_1
             if idx < len(self.filtered_items):
-                self._copy_item(self.filtered_items[idx])
+                self._copy_item(self.filtered_items[idx], paste_mode="normal", paste_delay=0.16)
             return True
 
         # Keep typing focused in search entry automatically

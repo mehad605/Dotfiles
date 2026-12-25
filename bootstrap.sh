@@ -98,7 +98,7 @@ echo "==> 4. Installing universal /etc/ power, mouse, turbo, RAPL, journald, Btr
 if [ -d "$DOT/system/etc" ]; then
   sudo cp -r "$DOT/system/etc/." /etc/
 fi
-sudo usermod -aG i2c "$USER" 2>/dev/null || true
+sudo usermod -aG i2c,input "$USER" 2>/dev/null || true
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/intel-turbo.conf 2>/dev/null || true
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb
@@ -124,7 +124,7 @@ fi
 
 echo "==> 6. Enabling universal user services & timers (AC/Wi-Fi refresh, Turbo, clipboard & cleaner)..."
 systemctl --user daemon-reload
-systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer wl-clip-persist.service cliphist-text.service cliphist-image.service || true
+systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer wl-clip-persist.service cliphist-text.service cliphist-image.service ydotool.service || true
 
 if [ "$IS_COSMIC" -eq 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v awww-daemon >/dev/null 2>&1 && ! awww query >/dev/null 2>&1; then
   nohup awww-daemon >/dev/null 2>&1 &

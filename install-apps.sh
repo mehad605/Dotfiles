@@ -32,7 +32,7 @@ CORE_PKGS=(
 # 2. COSMIC Desktop Enhancements, Theming & Wayland UX
 DESKTOP_PKGS=(
   awww matugen papirus-icon-theme
-  kitty nautilus rofi cliphist wl-clipboard wl-clip-persist
+  kitty nautilus rofi cliphist wl-clipboard wl-clip-persist ydotool
   gtk-layer-shell python-gobject python-cairo
   flameshot grim slurp pwvucontrol qpwgraph
   zathura zathura-pdf-mupdf zathura-cb loupe imv meld fsearch
