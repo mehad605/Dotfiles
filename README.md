@@ -31,7 +31,7 @@ cd ~/Dotfiles && stow --restow -t ~ .
 ### What `bootstrap.sh` Restores Automatically
 - **Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `ddcutil`, `asusctl`, `envycontrol`
 - **Icons & Upscaler:** Clones `MoreWaita` into `~/.local/share/icons/MoreWaita` and downloads `realesrgan-ncnn-vulkan` into `~/Dotfiles/.local/share/cosmic-wallpicker/realesrgan/`
-- **Home Configs (`stow`):** Zsh, `.aliases`, COSMIC settings & `Alt + L` shortcut, Kitty, Rofi, WallPicker + Matugen theme sync, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `awww-daemon` autostart
+- **Home Configs (`stow`):** Zsh (live green history dropdown + `Ctrl+↑/↓`), `.aliases`, COSMIC settings (`1px` active border/gaps, `Alt+L`, `Super+V`, `Print`), Kitty, Rofi, WallPicker + Matugen theme sync, `cosmic-clip`, `cosmic-screenshot-wrap`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `awww-daemon` autostart
 - **System `/etc/` Configs (`system/etc/`):**
   - `powertop.service` + `99-disable-mouse-autosuspend.rules` (all USB HID boot mice exempt from autosuspend)
   - `intel-turbo.conf` (`wheel`-writable `no_turbo`, no sudo needed)
@@ -39,15 +39,15 @@ cd ~/Dotfiles && stow --restow -t ~ .
   - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0W idle + proper sleep)
   - `i2c-dev.conf` (HDMI DDC monitor brightness)
   - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
-  - `brave/policies/managed/extensions.json` (silently installs all 18 Chrome Web Store extensions on first Brave launch)
-  - `brave-sync-extensions` (auto-clones your 5 GitHub extensions & configures `~/.config/brave-flags.conf` to auto-load them)
-- **Services Enabled:** `powertop`, `thermald`, `asusd`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `awww-daemon`
+  - `brave/policies/managed/debloat-performance.json` & `extensions.json` (disables Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, and silently installs 14 curated Web Store extensions)
+  - `brave-apply-config` & `brave-sync-extensions` (auto-detects Intel/AMD VA-API video decode flags, clones your 5 GitHub extensions, applies sanitized UI/GTK-theme/vertical-tabs/adblock defaults from `brave-profile-defaults.json`, and includes sanitized JSON presets in `.config/brave-extension-configs/`)
+- **Wallpapers:** Automatically clones `aesthetic-wallpapers` into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if missing
+- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `cosmic-clean-user.timer` (user), `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool` (user), `awww-daemon`
 
 ### One-Time Manual Steps After Fresh Install
-1. **Wallpapers:** Mount/copy your wallpapers to `~/Shared_Storage/Pictures/Wallpapers` (or `~/Pictures/Wallpapers` — WallPicker checks both).
-2. **Brave Browser:** Open `brave://settings/appearance` → set **Theme** to **`GTK`** so it follows your Material You colors.
-3. **Home Wi-Fi (when at home):** Run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once while connected.
-4. **Hybrid GPU (if fresh install isn't in RTD3 hybrid yet):** Run `hybrid` and reboot once.
+1. **Home Wi-Fi (when at home):** Run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once while connected.
+2. **Hybrid GPU (if fresh install isn't in RTD3 hybrid yet):** Run `hybrid` and reboot once.
+3. **Optional Brave Extension Presets:** Import any local-only presets you want from `~/.config/brave-extension-configs/` (or sign into Brave Sync).
 
 ---
 
@@ -78,9 +78,11 @@ What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave
 
 ## Daily Commands & Shortcuts
 
-### Wallpaper, Clipboard & Material You Theming
+### Wallpaper, Clipboard, Screenshots & Terminal UX
 - **`Alt + L`** (or `wallpicker`) — Open COSMIC WallPicker (parallelogram / M3 carousel, `Tab` swaps folders, type anywhere to search, `←/→` navigate, `Enter` applies with circular ripple + full Matugen theme across COSMIC, MoreWaita folders, GTK, Kitty, Rofi, VS Code; `Ctrl+U` upscales static images to 4K WebP or GIFs to HD animated WebP).
 - **`Super + V`** (or `cosmic-clip`) — Open true Wayland layer-shell Material 3 Clipboard Popup (live wallpaper Cairo art header, backed by `wl-clip-persist` + `cliphist`, full-text fuzzy search, split preview, `Enter` auto-pastes via `ydotool`, `Shift+Enter` terminal paste, `Ctrl+Enter` copy-only, `Alt+1..9` quick paste, `Tab` filter, `Ctrl+P` pin, `Del` delete).
+- **`Print`** / **`Super + Print`** — Instant Flameshot area / monitor screenshot (`cosmic-screenshot-wrap` pipes single-MIME raw PNG to `wl-copy` in ~15 ms with zero clipboard stall and saves to `Screenshots/`).
+- **Kitty / Zsh Live Autocomplete** — Typing immediately shows a crisp green `fzf-tab`-styled history dropdown (`↓`/`↑`/`Tab` navigate, `Ctrl+↑`/`Ctrl+↓` step backward/forward through full chronological history, `Ctrl+R` opens full fuzzy `fzf` history).
 - `theme-sync <image>` — Re-run full Matugen theme sync manually on any image.
 
 ### Refresh Rate (Independent AC + Wi-Fi List)
