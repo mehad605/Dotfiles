@@ -2,8 +2,8 @@
 
 > **For any human or AI assistant troubleshooting this machine:**
 > Run `system-explain` to see live status of every subsystem below.
-> All user configs live in `~/Dotfiles/` (managed via GNU Stow into `~`) and
-> system `/etc/` templates live in `~/Dotfiles/system/etc/`.
+> All user configs live in `~/my-rig/` (managed via GNU Stow into `~`) and
+> system `/etc/` templates live in `~/my-rig/system/etc/`.
 > **NEVER delete `~/Downloads`, `~/Documents`, `~/Shared_Storage`, `~/.t3`, `~/.lmstudio`, `~/Android`, or `~/.config/BraveSoftware`.**
 
 ---
@@ -56,7 +56,7 @@
   - **Hardware Video Decode & Local Extensions (`~/.local/bin/brave-sync-extensions`):** Auto-detects Intel/AMD VA-API drivers and writes crash-safe Wayland + VA-API flags (`AcceleratedVideoDecodeLinuxGL`, `AcceleratedVideoDecodeLinuxZeroCopyGL`) plus `--load-extension` for your 5 GitHub extensions into `~/.config/brave-flags.conf`.
   - **Sanitized UI & Extension Presets (`~/.local/bin/brave-apply-config`):** Safely merges `~/.config/brave-profile-defaults.json` (vertical tabs, clean NTP, bookmarks bar, close confirmation, Energy/Memory Saver) into `Default/Preferences` & `Local State` only when Brave is closed (never stores cookies, tokens, emails, or history). Clean extension JSON presets live in `~/.config/brave-extension-configs/`.
   - **If an extension causes Brave issues:** Remove it from `~/.config/brave-local-extensions.json` and re-run `brave-sync-extensions` (or edit `~/.config/brave-flags.conf`).
-- **Windows 10/11 Companion (`~/Dotfiles/windows/`):** Ignored by GNU Stow on Linux (`.stow-local-ignore`). Mirrors all applicable features natively via PowerShell: `bootstrap.ps1` (`winget` apps, HKLM Brave policies from shared JSONs, Battery CPU Turbo OFF, single-JDK/uv policies, live-autocomplete PSReadLine `profile.ps1`, AC-only weekly `clean-system.ps1` task, `aesthetic-wallpapers`), `privacy-permissions.ps1` (app permissions/startup/telemetry monitor & reversible hardener), and `runtime-audit.ps1`.
+- **Windows 10/11 Companion (`~/my-rig/windows/`):** Ignored by GNU Stow on Linux (`.stow-local-ignore`). Mirrors all applicable features natively via PowerShell: `bootstrap.ps1` (`winget` apps, HKLM Brave policies from shared JSONs, Battery CPU Turbo OFF, single-JDK/uv policies, live-autocomplete PSReadLine `profile.ps1`, AC-only weekly `clean-system.ps1` task, `aesthetic-wallpapers`), `privacy-permissions.ps1` (app permissions/startup/telemetry monitor & reversible hardener), and `runtime-audit.ps1`.
 
 ---
 

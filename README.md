@@ -1,6 +1,6 @@
-# My CachyOS + COSMIC Setup
+# my-rig — Cross-Platform Machine Setup & Optimization Engine
 
-Personal restore guide and command cheat sheet. Everything here is GNU Stow-ready (`~`), works across distros/DEs (`--universal`), and includes mirrored `/etc/` system configs (`system/etc/`).
+Personal provisioning, optimization, Material You theming, and automated maintenance engine for **CachyOS + COSMIC**, **Universal Linux** (`--universal`), and **Windows 10/11** (`windows/`). Everything on Linux is GNU Stow-ready (`~`) with mirrored `/etc/` templates (`system/etc/`).
 
 - **Troubleshooting & full WHY/HOW manifest:** [SYSTEM_NOTES.md](SYSTEM_NOTES.md) (or run `system-explain --full`)
 - **For AI agents setting up another machine from this repo:** [AGENTS.md](AGENTS.md)
@@ -10,27 +10,27 @@ Personal restore guide and command cheat sheet. Everything here is GNU Stow-read
 ## Fresh CachyOS + COSMIC Restore (One Command)
 
 ```bash
-git clone https://github.com/mehad605/Dotfiles ~/Dotfiles
-~/Dotfiles/bootstrap.sh             # Full restore (auto-detects COSMIC vs KDE/GNOME/Hyprland/Niri)
-~/Dotfiles/bootstrap.sh --universal # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
-~/Dotfiles/bootstrap.sh --minimal   # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+git clone https://github.com/mehad605/my-rig ~/my-rig
+~/my-rig/bootstrap.sh             # Full restore (auto-detects COSMIC vs KDE/GNOME/Hyprland/Niri)
+~/my-rig/bootstrap.sh --universal # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
+~/my-rig/bootstrap.sh --minimal   # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
 ```
 
 To install/update just the curated apps later:
 
 ```bash
-~/Dotfiles/install-apps.sh
+~/my-rig/install-apps.sh
 ```
 
-If you only need to re-link your home dotfiles (no package install or `/etc/` copy):
+If you only need to re-link your home configs (no package install or `/etc/` copy):
 
 ```bash
-cd ~/Dotfiles && stow --restow -t ~ .
+cd ~/my-rig && stow --restow -t ~ .
 ```
 
 ### What `bootstrap.sh` Restores Automatically
 - **Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `ddcutil`, `asusctl`, `envycontrol`
-- **Icons & Upscaler:** Clones `MoreWaita` into `~/.local/share/icons/MoreWaita` and downloads `realesrgan-ncnn-vulkan` into `~/Dotfiles/.local/share/cosmic-wallpicker/realesrgan/`
+- **Icons & Upscaler:** Clones `MoreWaita` into `~/.local/share/icons/MoreWaita` and downloads `realesrgan-ncnn-vulkan` into `~/my-rig/.local/share/cosmic-wallpicker/realesrgan/`
 - **Home Configs (`stow`):** Zsh (live green history dropdown + `Ctrl+↑/↓`), `.aliases`, COSMIC settings (`1px` active border/gaps, `Alt+L`, `Super+V`, `Print`), Kitty, Rofi, WallPicker + Matugen theme sync, `cosmic-clip`, `cosmic-screenshot-wrap`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `awww-daemon` autostart
 - **System `/etc/` Configs (`system/etc/`):**
   - `powertop.service` + `99-disable-mouse-autosuspend.rules` (all USB HID boot mice exempt from autosuspend)
@@ -56,8 +56,8 @@ cd ~/Dotfiles && stow --restow -t ~ .
 Run in an elevated PowerShell window:
 
 ```powershell
-git clone https://github.com/mehad605/Dotfiles $HOME\Dotfiles
-cd $HOME\Dotfiles
+git clone https://github.com/mehad605/my-rig $HOME\my-rig
+cd $HOME\my-rig
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat

@@ -4,7 +4,7 @@
 # Runs ONLY on AC power (ConditionACPower=true) at lowest CPU/IO priority.
 # IF THIS BREAKS: Disable via `sudo systemctl disable --now btrfs-dedup.timer`
 # and remove `/var/cache/duperemove.hash`. No user files are ever deleted by duperemove.
-# Full system manifest: ~/Dotfiles/SYSTEM_NOTES.md
+# Full system manifest: ~/my-rig/SYSTEM_NOTES.md
 
 [Unit]
 Description=Weekly AC-Only Btrfs Extent Deduplication (duperemove)

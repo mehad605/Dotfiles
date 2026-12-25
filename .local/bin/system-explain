@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Self-documenting live system inspector for humans & future AI assistants.
 # Prints live state of all custom services, power/refresh/turbo/GPU policies,
-# runtime-sharing configs, and points directly to ~/Dotfiles/SYSTEM_NOTES.md.
+# runtime-sharing configs, and points directly to ~/my-rig/SYSTEM_NOTES.md.
 
 set -u
 
 echo "====================================================================="
-echo "  CUSTOM SYSTEM DIAGNOSTIC SUMMARY  (Read ~/Dotfiles/SYSTEM_NOTES.md)"
+echo "  CUSTOM SYSTEM DIAGNOSTIC SUMMARY  (Read ~/my-rig/SYSTEM_NOTES.md)"
 echo "====================================================================="
 
 echo ""
@@ -40,9 +40,9 @@ echo "Gradle properties: $(grep -E '^org\.gradle\.java' "$HOME/.gradle/gradle.pr
 
 echo ""
 echo "====================================================================="
-echo "  Full WHY / HOW / SAFE ROLLBACK docs: $HOME/Dotfiles/SYSTEM_NOTES.md"
+echo "  Full WHY / HOW / SAFE ROLLBACK docs: $HOME/my-rig/SYSTEM_NOTES.md"
 echo "====================================================================="
-if [ "${1:-}" = "--full" ] && [ -f "$HOME/Dotfiles/SYSTEM_NOTES.md" ]; then
+if [ "${1:-}" = "--full" ] && [ -f "$HOME/my-rig/SYSTEM_NOTES.md" ]; then
   echo ""
-  cat "$HOME/Dotfiles/SYSTEM_NOTES.md"
+  cat "$HOME/my-rig/SYSTEM_NOTES.md"
 fi

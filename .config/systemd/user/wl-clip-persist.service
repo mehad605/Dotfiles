@@ -1,6 +1,6 @@
 # WHY: On Wayland, closing the source app clears the clipboard. wl-clip-persist holds
 # clipboard ownership in RAM so Ctrl+V always works even after closing windows.
-# IF THIS BREAKS: `systemctl --user restart wl-clip-persist.service` (see ~/Dotfiles/SYSTEM_NOTES.md)
+# IF THIS BREAKS: `systemctl --user restart wl-clip-persist.service` (see ~/my-rig/SYSTEM_NOTES.md)
 
 [Unit]
 Description=Wayland Clipboard Persistence (wl-clip-persist)

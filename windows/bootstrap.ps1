@@ -1,8 +1,8 @@
 ﻿<#
 .SYNOPSIS
-  One-command, idempotent Windows 10/11 bootstrap matching this Dotfiles repo.
+  One-command, idempotent Windows 10/11 bootstrap matching this my-rig repo.
   Single source of truth: reads Brave policies, Web Store extensions, local GitHub
-  extensions, and sanitized UI defaults directly from the shared Dotfiles configs.
+  extensions, and sanitized UI defaults directly from the shared my-rig configs.
 
 .USAGE
   # Standard full setup (run in elevated PowerShell 7 or Windows PowerShell):
@@ -31,7 +31,7 @@ $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
     [Security.Principal.WindowsBuiltInRole]::Administrator
 )
 
-Write-Host "==> Dotfiles Windows Bootstrap (Repo: $RepoRoot, Admin: $IsAdmin)" -ForegroundColor Cyan
+Write-Host "==> my-rig Windows Bootstrap (Repo: $RepoRoot, Admin: $IsAdmin)" -ForegroundColor Cyan
 
 # ---------------------------------------------------------------------------
 # 1. Curated App Install via winget (mirrors Linux install-apps.sh)

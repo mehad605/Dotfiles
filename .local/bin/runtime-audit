@@ -5,7 +5,7 @@ Finds duplicate installed versions of JDKs, Node (nvm), Python (uv), Rust (rustu
 Gradle wrappers, and AI CLIs (claude/agy), and asks whether to keep the old copy
 or remove it so everything uses the latest version.
 
-Full system manifest: ~/Dotfiles/SYSTEM_NOTES.md
+Full system manifest: ~/my-rig/SYSTEM_NOTES.md
 """
 
 import argparse

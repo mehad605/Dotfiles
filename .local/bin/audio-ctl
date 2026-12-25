@@ -8,7 +8,7 @@ Commands:
   audio-ctl route <app> <sink>       Route a playing app stream to a specific output sink
 
 Visual companion: `qpwgraph` (drag-and-drop patchbay) & `pwvucontrol` (per-app mixer).
-Full docs: ~/Dotfiles/SYSTEM_NOTES.md
+Full docs: ~/my-rig/SYSTEM_NOTES.md
 """
 
 import json

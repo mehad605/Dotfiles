@@ -19,7 +19,7 @@
 
 set -euo pipefail
 
-DOT="${DOT:-$HOME/Dotfiles}"
+DOT="${DOT:-$HOME/my-rig}"
 UNIVERSAL_ONLY=0
 APP_ARGS=()
 
