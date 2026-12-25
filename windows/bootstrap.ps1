@@ -1,144 +1,279 @@
 ﻿<#
 .SYNOPSIS
-  One-command, idempotent Windows 10/11 bootstrap matching this my-rig repo.
-  Single source of truth: reads Brave policies, Web Store extensions, local GitHub
-  extensions, and sanitized UI defaults directly from the shared my-rig configs.
+  Resumable, drift-aware, parallel Windows 10/11 bootstrap for my-rig.
+  Features:
+    - Pause / Resume safety: checkpoints every step atomically to
+      %LOCALAPPDATA%\my-rig\bootstrap-state.json so Ctrl+C / reboot / shutdown
+      resumes right where it left off without redoing finished steps.
+    - Multi-run Drift Detection: after initial completion, re-running checks ONLY
+      what changed (uninstalled apps, changed Brave policies, missing configs/tasks),
+      asks for confirmation per category, and restores ONLY those items.
+      If nothing changed, exits immediately with "Already up to date".
+    - Fast winget tuning: automatically switches winget downloader to 'wininet'
+      (fixes slow Windows Delivery Optimization throttling), refreshes sources once,
+      and queries installed apps in 1 single pass (0ms skip for installed apps).
+    - Safe parallelism: clones all 4 GitHub Brave extensions + blobless sparse
+      aesthetic-wallpapers (excluding GIFs) concurrently via background jobs.
 
 .USAGE
-  # Standard full setup (run in elevated PowerShell 7 or Windows PowerShell):
-  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1
-
-  # Minimal setup (skips heavy apps like Android Studio, LibreOffice, OBS):
-  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal
-
-  # Skip winget installs (configs, policies, cleaner, privacy, shell only):
-  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -SkipApps
-
-  # Also apply Windows privacy/telemetry permission hardening:
-  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full run / resume / drift check
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Yes             # Auto-confirm drift repairs
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also apply reversible privacy hardening
+  powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -ResetState      # Clear checkpoint and run fresh
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Minimal,
     [switch]$SkipApps,
-    [switch]$HardenPrivacy
+    [switch]$HardenPrivacy,
+    [switch]$Check,
+    [switch]$Yes,
+    [switch]$ResetState
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$StateDir = Join-Path $env:LOCALAPPDATA "my-rig"
+$StateFile = Join-Path $StateDir "bootstrap-state.json"
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator
 )
 
-Write-Host "==> my-rig Windows Bootstrap (Repo: $RepoRoot, Admin: $IsAdmin)" -ForegroundColor Cyan
+New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
+if ($ResetState -and (Test-Path $StateFile)) { Remove-Item $StateFile -Force }
 
 # ---------------------------------------------------------------------------
-# 1. Curated App Install via winget (mirrors Linux install-apps.sh)
+# Atomic JSON Checkpoint Helpers
 # ---------------------------------------------------------------------------
-if (-not $SkipApps) {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Warning "winget not found. Install 'App Installer' from Microsoft Store and re-run."
+function Get-State {
+    if (-not (Test-Path $StateFile)) { return [PSCustomObject]@{ completed = $false; steps = [PSCustomObject]@{} } }
+    try {
+        $d = Get-Content $StateFile -Raw | ConvertFrom-Json
+        if (-not $d.steps) { $d | Add-Member -NotePropertyName "steps" -NotePropertyValue ([PSCustomObject]@{}) -Force }
+        return $d
+    } catch {
+        return [PSCustomObject]@{ completed = $false; steps = [PSCustomObject]@{} }
+    }
+}
+
+function Save-State($stateObj) {
+    $tmp = "$StateFile.tmp"
+    $stateObj | ConvertTo-Json -Depth 10 | Set-Content -Path $tmp -Encoding UTF8
+    Move-Item -Path $tmp -Destination $StateFile -Force
+}
+
+function Test-StepDone([string]$Key) {
+    $st = Get-State
+    if ($Key -eq "__completed__") { return [bool]$st.completed }
+    return ($st.steps.PSObject.Properties[$Key] -and $st.steps.$Key -eq "done")
+}
+
+function Set-StepDone([string]$Key) {
+    $st = Get-State
+    if ($Key -eq "__completed__") {
+        $st | Add-Member -NotePropertyName "completed" -NotePropertyValue $true -Force
+        $st | Add-Member -NotePropertyName "completed_at" -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Force
     } else {
-        $CorePkgs = @(
-            "Microsoft.WindowsTerminal",
-            "Microsoft.PowerShell",
-            "Git.Git",
-            "GitHub.cli",
-            "junegunn.fzf",
-            "BurntSushi.ripgrep.MSVC",
-            "ajeetdsouza.zoxide",
-            "sharkdp.bat",
-            "eza-community.eza",
-            "astral-sh.uv",
-            "OpenJS.NodeJS.LTS",
-            "GoLang.Go",
-            "Rustlang.Rustup",
-            "EclipseAdoptium.Temurin.21.JDK",
-            "Google.PlatformTools",
-            "Genymobile.scrcpy"
-        )
-        $DailyPkgs = @(
-            "Brave.Brave",
-            "Zen-Team.Zen-Browser",
-            "Obsidian.Obsidian",
-            "KeePassXCTeam.KeePassXC",
-            "Anki.Anki",
-            "VideoLAN.VLC",
-            "yt-dlp.yt-dlp",
-            "qBittorrent.qBittorrent",
-            "LocalSend.LocalSend",
-            "KDE.KDEConnect",
-            "Proton.ProtonVPN",
-            "Microsoft.VisualStudioCode"
-        )
-        $HeavyPkgs = @(
-            "Google.AndroidStudio",
-            "TheDocumentFoundation.LibreOffice",
-            "OBSProject.OBSStudio"
-        )
+        $st.steps | Add-Member -NotePropertyName $Key -NotePropertyValue "done" -Force
+        $st | Add-Member -NotePropertyName "updated_at" -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Force
+    }
+    Save-State $st
+}
 
-        $ToInstall = @($CorePkgs + $DailyPkgs)
-        if (-not $Minimal) { $ToInstall += $HeavyPkgs }
+function Confirm-Action([string]$Prompt) {
+    if ($Yes) { return $true }
+    $ans = Read-Host "$Prompt [y/N]"
+    return ($ans -match '^[yY]([eE][sS])?$')
+}
 
-        Write-Host "==> 1. Installing/upgrading $($ToInstall.Count) curated apps via winget..." -ForegroundColor Cyan
-        foreach ($id in $ToInstall) {
-            Write-Host "  -> $id"
-            winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>$null | Out-Null
+# ---------------------------------------------------------------------------
+# Curated App List + Fast winget Tuning & Single-Pass Installed Check
+# ---------------------------------------------------------------------------
+$CorePkgs = @(
+    "Microsoft.WindowsTerminal", "Microsoft.PowerShell", "Git.Git", "GitHub.cli",
+    "junegunn.fzf", "BurntSushi.ripgrep.MSVC", "ajeetdsouza.zoxide", "sharkdp.bat",
+    "eza-community.eza", "astral-sh.uv", "OpenJS.NodeJS.LTS", "GoLang.Go",
+    "Rustlang.Rustup", "EclipseAdoptium.Temurin.21.JDK", "Google.PlatformTools", "Genymobile.scrcpy"
+)
+$DailyPkgs = @(
+    "Brave.Brave", "Zen-Team.Zen-Browser", "Obsidian.Obsidian", "KeePassXCTeam.KeePassXC",
+    "Anki.Anki", "VideoLAN.VLC", "yt-dlp.yt-dlp", "qBittorrent.qBittorrent",
+    "LocalSend.LocalSend", "KDE.KDEConnect", "Proton.ProtonVPN", "Microsoft.VisualStudioCode"
+)
+$HeavyPkgs = @("Google.AndroidStudio", "TheDocumentFoundation.LibreOffice", "OBSProject.OBSStudio")
+
+$DesiredApps = @($CorePkgs + $DailyPkgs)
+if (-not $Minimal) { $DesiredApps += $HeavyPkgs }
+
+function Optimize-WingetSpeed {
+    # Fix notoriously slow default Delivery Optimization ('do') downloader by switching winget to 'wininet'
+    $wingetSettings = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\settings.json"
+    $parent = Split-Path $wingetSettings
+    if (Test-Path $parent) {
+        $cfg = [PSCustomObject]@{}
+        if (Test-Path $wingetSettings) {
+            try {
+                # Strip C-style comments if present
+                $raw = (Get-Content $wingetSettings -Raw) -replace '(?m)^\s*//.*$', ''
+                $cfg = $raw | ConvertFrom-Json
+            } catch { $cfg = [PSCustomObject]@{} }
+        }
+        $net = [PSCustomObject]@{ downloader = "wininet"; doProgressTimeoutInSeconds = 60 }
+        $cfg | Add-Member -NotePropertyName "network" -NotePropertyValue $net -Force
+        $cfg | Add-Member -NotePropertyName "installBehavior" -NotePropertyValue ([PSCustomObject]@{ disableInstallNotes = $true }) -Force
+        $cfg | Add-Member -NotePropertyName "visual" -NotePropertyValue ([PSCustomObject]@{ progressBar = "accent" }) -Force
+        $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path $wingetSettings -Encoding UTF8
+        Write-Host "  Configured winget fast downloader (wininet) in settings.json"
+    }
+
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        $srcStamp = Join-Path $StateDir "winget-source-updated"
+        $needUpdate = $true
+        if (Test-Path $srcStamp) {
+            $age = ((Get-Date) - (Get-Item $srcStamp).LastWriteTime).TotalHours
+            if ($age -lt 24) { $needUpdate = $false }
+        }
+        if ($needUpdate) {
+            Write-Host "  Refreshing winget sources..."
+            winget source update --disable-interactivity 2>$null | Out-Null
+            Set-Content -Path $srcStamp -Value (Get-Date -Format o)
         }
     }
 }
 
-# ---------------------------------------------------------------------------
-# 2. Brave Debloat, Energy Saver & Web Store Extensions (HKLM Registry Policy)
-#    Reads the EXACT same JSON files used by Linux!
-# ---------------------------------------------------------------------------
-Write-Host "==> 2. Applying Brave debloat, energy saver & extension policies..." -ForegroundColor Cyan
-$DebloatJson = Join-Path $RepoRoot "system\etc\brave\policies\managed\debloat-performance.json"
-$ExtJson     = Join-Path $RepoRoot "system\etc\brave\policies\managed\extensions.json"
+function Get-MissingWingetApps([string[]]$CandidateIds) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return @() }
+    # Single-pass winget list (avoids 30 slow sequential winget invocations)
+    $listOut = (winget list --accept-source-agreements --disable-interactivity 2>$null) -join "`n"
+    $missing = @()
+    foreach ($id in $CandidateIds) {
+        if ($listOut -notmatch [regex]::Escape($id)) {
+            $missing += $id
+        }
+    }
+    return $missing
+}
 
-if ($IsAdmin) {
+function Step-InstallApps([string[]]$OnlyIds = @()) {
+    if ($SkipApps) { Write-Host "  Skipped apps (-SkipApps)."; return }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Warning "winget not found. Install 'App Installer' from Microsoft Store and re-run."
+        return
+    }
+    Optimize-WingetSpeed
+    $targets = if ($OnlyIds.Count -gt 0) { $OnlyIds } else { Get-MissingWingetApps $DesiredApps }
+    if ($targets.Count -eq 0) {
+        Write-Host "  All curated winget apps are already installed — skipping."
+        return
+    }
+    Write-Host "  Installing $($targets.Count) missing app(s) via winget (wininet fast downloader)..."
+    foreach ($id in $targets) {
+        Write-Host "    -> $id"
+        winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>$null | Out-Null
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Brave Policies, Parallel GitHub Clones & Sanitized Defaults
+# ---------------------------------------------------------------------------
+function Get-DriftedBravePolicies {
+    $drifted = @()
+    $BraveReg = "HKLM:\SOFTWARE\Policies\BraveSoftware\Brave"
+    $DebloatJson = Join-Path $RepoRoot "system\etc\brave\policies\managed\debloat-performance.json"
+    if (Test-Path $DebloatJson) {
+        $pol = Get-Content $DebloatJson -Raw | ConvertFrom-Json
+        $cur = Get-ItemProperty $BraveReg -ErrorAction SilentlyContinue
+        foreach ($prop in $pol.PSObject.Properties) {
+            $expected = if ($prop.Value -is [bool]) { [int]$prop.Value } else { $prop.Value }
+            if (-not $cur -or $null -eq $cur.($prop.Name) -or $cur.($prop.Name) -ne $expected) {
+                $drifted += $prop.Name
+            }
+        }
+    }
+    return $drifted
+}
+
+function Step-BravePolicies {
+    if (-not $IsAdmin) {
+        Write-Warning "Not elevated — skipping HKLM Brave Registry policies (re-run as Administrator)."
+        return
+    }
     $BraveReg = "HKLM:\SOFTWARE\Policies\BraveSoftware\Brave"
     New-Item -Path $BraveReg -Force | Out-Null
+    $DebloatJson = Join-Path $RepoRoot "system\etc\brave\policies\managed\debloat-performance.json"
+    $ExtJson     = Join-Path $RepoRoot "system\etc\brave\policies\managed\extensions.json"
 
     if (Test-Path $DebloatJson) {
         $pol = Get-Content $DebloatJson -Raw | ConvertFrom-Json
         foreach ($prop in $pol.PSObject.Properties) {
-            $val = $prop.Value
-            if ($val -is [bool]) { $val = [int]$val }
+            $val = if ($prop.Value -is [bool]) { [int]$prop.Value } else { $prop.Value }
             New-ItemProperty -Path $BraveReg -Name $prop.Name -Value $val -PropertyType DWord -Force | Out-Null
         }
-        Write-Host "  Applied debloat & energy-saver policies to $BraveReg"
     }
-
     if (Test-Path $ExtJson) {
         $extPol = Get-Content $ExtJson -Raw | ConvertFrom-Json
-        $extSettingsCompact = ($extPol.ExtensionSettings | ConvertTo-Json -Depth 6 -Compress)
-        New-ItemProperty -Path $BraveReg -Name "ExtensionSettings" -Value $extSettingsCompact -PropertyType String -Force | Out-Null
-        Write-Host "  Applied curated Web Store ExtensionSettings policy"
+        $compact = ($extPol.ExtensionSettings | ConvertTo-Json -Depth 6 -Compress)
+        New-ItemProperty -Path $BraveReg -Name "ExtensionSettings" -Value $compact -PropertyType String -Force | Out-Null
     }
-} else {
-    Write-Warning "Not running as Administrator — skipped HKLM Brave policies & power/scheduled task admin steps. Re-run elevated to apply."
+    Write-Host "  Applied Brave policies to $BraveReg"
 }
 
-# ---------------------------------------------------------------------------
-# 3. Sync Personal GitHub Brave Extensions & Apply Sanitized Brave UI Defaults
-# ---------------------------------------------------------------------------
-Write-Host "==> 3. Syncing personal GitHub Brave extensions & sanitized UI defaults..." -ForegroundColor Cyan
-$LocalExtCfg = Join-Path $RepoRoot ".config\brave-local-extensions.json"
-$LocalExtDir = Join-Path $env:LOCALAPPDATA "brave-extensions"
-$LoadedPaths = @()
+function Step-ParallelRepos {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Warning "git not found — skipping parallel repo sync."
+        return
+    }
+    Write-Host "  Running parallel GitHub fetches (Brave local extensions + static aesthetic-wallpapers)..."
+    $jobs = @()
 
-if ((Test-Path $LocalExtCfg) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    New-Item -ItemType Directory -Path $LocalExtDir -Force | Out-Null
-    $cfg = Get-Content $LocalExtCfg -Raw | ConvertFrom-Json
-    foreach ($entry in $cfg.extensions) {
-        $target = Join-Path $LocalExtDir $entry.name
-        if (Test-Path (Join-Path $target ".git")) {
-            git -C $target pull --ff-only 2>$null | Out-Null
-        } else {
-            git clone --depth 1 $entry.repo $target 2>$null | Out-Null
+    # 1. Parallel clone/pull of all personal GitHub Brave extensions
+    $LocalExtCfg = Join-Path $RepoRoot ".config\brave-local-extensions.json"
+    $LocalExtDir = Join-Path $env:LOCALAPPDATA "brave-extensions"
+    $Entries = @()
+    if (Test-Path $LocalExtCfg) {
+        New-Item -ItemType Directory -Path $LocalExtDir -Force | Out-Null
+        $Entries = (Get-Content $LocalExtCfg -Raw | ConvertFrom-Json).extensions
+        foreach ($entry in $Entries) {
+            $target = Join-Path $LocalExtDir $entry.name
+            $repo = $entry.repo
+            $jobs += Start-Job -ScriptBlock {
+                param($t, $r)
+                if (Test-Path (Join-Path $t ".git")) {
+                    git -C $t pull --ff-only 2>$null | Out-Null
+                } else {
+                    git clone --depth 1 $r $t 2>$null | Out-Null
+                }
+            } -ArgumentList $target, $repo
         }
+    }
+
+    # 2. Parallel blobless sparse-clone of aesthetic-wallpapers (skipping GIFs)
+    $WallTarget = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Wallpapers\aesthetic-wallpapers"
+    if (-not (Test-Path $WallTarget)) {
+        New-Item -ItemType Directory -Path (Split-Path $WallTarget) -Force | Out-Null
+        $jobs += Start-Job -ScriptBlock {
+            param($wt)
+            git clone --depth 1 --filter=blob:none --no-checkout https://github.com/D3Ext/aesthetic-wallpapers.git $wt 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                git -C $wt sparse-checkout set --no-cone '/images/*' '!*.gif' '!*.GIF' 2>$null | Out-Null
+                git -C $wt checkout 2>$null | Out-Null
+                Get-ChildItem -Path $wt -Recurse -Filter *.gif -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+        } -ArgumentList $WallTarget
+    }
+
+    if ($jobs.Count -gt 0) {
+        Wait-Job -Job $jobs | Out-Null
+        Remove-Job -Job $jobs -Force | Out-Null
+    }
+
+    # Validate Chromium manifests and build Desktop launcher shortcut
+    $LoadedPaths = @()
+    foreach ($entry in $Entries) {
+        $target = Join-Path $LocalExtDir $entry.name
         $extPath = if ($entry.subdir) { Join-Path $target $entry.subdir } else { $target }
         $mfPath = Join-Path $extPath "manifest.json"
         if (Test-Path $mfPath) {
@@ -151,27 +286,29 @@ if ((Test-Path $LocalExtCfg) -and (Get-Command git -ErrorAction SilentlyContinue
         }
     }
 
-    # Create a convenient Desktop shortcut launching Brave with local GitHub extensions
     if ($LoadedPaths.Count -gt 0) {
         $BraveExe = @(
             "$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe",
             "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe"
         ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-
         if ($BraveExe) {
             $Wsh = New-Object -ComObject WScript.Shell
             $Lnk = $Wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Brave (Local Ext).lnk"))
             $Lnk.TargetPath = $BraveExe
             $Lnk.Arguments = "--load-extension=`"$($LoadedPaths -join ',')`""
             $Lnk.Save()
-            Write-Host "  Synced $($LoadedPaths.Count) GitHub extensions & created 'Brave (Local Ext).lnk'"
+            Write-Host "  Synced $($LoadedPaths.Count) valid GitHub extensions & wallpapers in parallel"
         }
     }
 }
 
-# Apply sanitized Brave UI & Shields Adblock defaults safely (only when Brave is closed)
-$DefaultsJson = Join-Path $RepoRoot ".config\brave-profile-defaults.json"
-if ((Test-Path $DefaultsJson) -and -not (Get-Process brave -ErrorAction SilentlyContinue)) {
+function Step-BraveDefaults {
+    $DefaultsJson = Join-Path $RepoRoot ".config\brave-profile-defaults.json"
+    if (-not (Test-Path $DefaultsJson)) { return }
+    if (Get-Process brave -ErrorAction SilentlyContinue) {
+        Write-Host "  Brave is running — skipped live Preferences patch (close Brave and re-run to apply)."
+        return
+    }
     $BraveUserDir = Join-Path $env:LOCALAPPDATA "BraveSoftware\Brave-Browser\User Data"
     $PrefFile = Join-Path $BraveUserDir "Default\Preferences"
     $LocalStateFile = Join-Path $BraveUserDir "Local State"
@@ -196,93 +333,148 @@ if ((Test-Path $DefaultsJson) -and -not (Get-Process brave -ErrorAction Silently
     Merge-JsonObj $lsObj $defaults.local_state
     $lsObj | ConvertTo-Json -Depth 20 -Compress | Set-Content -Path $LocalStateFile -Encoding UTF8
     Write-Host "  Applied sanitized Brave UI, Energy Saver & Shields adblock defaults"
-} else {
-    Write-Host "  Brave is running (or defaults missing) — skipped live Preferences patch to prevent corruption."
 }
 
-# ---------------------------------------------------------------------------
-# 4. Runtime Sharing Policy (Single JDK + System Python via uv)
-# ---------------------------------------------------------------------------
-Write-Host "==> 4. Configuring single-copy Gradle JDK & uv Python policies..." -ForegroundColor Cyan
-$GradleDir = Join-Path $env:USERPROFILE ".gradle"
-New-Item -ItemType Directory -Path $GradleDir -Force | Out-Null
-Copy-Item (Join-Path $RepoRoot ".gradle\gradle.properties") (Join-Path $GradleDir "gradle.properties") -Force
-[Environment]::SetEnvironmentVariable("UV_PYTHON_PREFERENCE", "system", "User")
+function Step-RuntimeAndPower {
+    $GradleDir = Join-Path $env:USERPROFILE ".gradle"
+    New-Item -ItemType Directory -Path $GradleDir -Force | Out-Null
+    Copy-Item (Join-Path $RepoRoot ".gradle\gradle.properties") (Join-Path $GradleDir "gradle.properties") -Force
+    [Environment]::SetEnvironmentVariable("UV_PYTHON_PREFERENCE", "system", "User")
 
-# ---------------------------------------------------------------------------
-# 5. Battery CPU Turbo Policy (OFF on Battery, ON on AC — mirrors cosmic-auto-turbo)
-# ---------------------------------------------------------------------------
-Write-Host "==> 5. Tuning Windows Power Plan (CPU Turbo OFF on battery, ON on AC)..." -ForegroundColor Cyan
-try {
-    # Subgroup Processor (54533251...), Setting PERFBOOSTMODE (be337238...)
-    # 0 = Disabled on Battery (DC), 2 = Aggressive on AC
-    powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 be337238-0d82-4146-a960-4f3749d470c7 0 | Out-Null
-    powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 be337238-0d82-4146-a960-4f3749d470c7 2 | Out-Null
-    powercfg /setactive SCHEME_CURRENT | Out-Null
-    Write-Host "  Power Plan updated: CPU Turbo disabled on battery, enabled on AC."
-} catch {
-    Write-Warning "Could not update powercfg boost mode: $_"
-}
-
-# ---------------------------------------------------------------------------
-# 6. Install PowerShell Profile (Live PSReadLine Dropdown + Aliases)
-# ---------------------------------------------------------------------------
-Write-Host "==> 6. Installing PowerShell profile (live history dropdown + helpers)..." -ForegroundColor Cyan
-$ScriptsDir = Join-Path $env:LOCALAPPDATA "dotfiles-scripts"
-New-Item -ItemType Directory -Path $ScriptsDir -Force | Out-Null
-Copy-Item (Join-Path $PSScriptRoot "clean-system.ps1")        $ScriptsDir -Force
-Copy-Item (Join-Path $PSScriptRoot "runtime-audit.ps1")       $ScriptsDir -Force
-Copy-Item (Join-Path $PSScriptRoot "privacy-permissions.ps1") $ScriptsDir -Force
-
-foreach ($profPath in @(
-    (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "PowerShell\Microsoft.PowerShell_profile.ps1"),
-    (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
-)) {
-    New-Item -ItemType Directory -Path (Split-Path $profPath) -Force | Out-Null
-    Copy-Item (Join-Path $PSScriptRoot "profile.ps1") $profPath -Force
-}
-
-# ---------------------------------------------------------------------------
-# 7. Register Weekly Safe Auto-Cleaner Scheduled Task (AC-only)
-# ---------------------------------------------------------------------------
-Write-Host "==> 7. Registering weekly AC-only safe cache cleaner task..." -ForegroundColor Cyan
-try {
-    $CleanScript = Join-Path $ScriptsDir "clean-system.ps1"
-    $Action   = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$CleanScript`""
-    $Trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 2:00PM
-    $Settings = New-ScheduledTaskSettingsSet -DisallowDemandStart:$false -StartWhenAvailable -DontStopIfGoingOnBatteries:$false -DisallowStartIfOnBatteries
-    Register-ScheduledTask -TaskName "DotfilesWeeklyClean" -Action $Action -Trigger $Trigger -Settings $Settings -Description "Weekly safe cache cleaner from Dotfiles (AC-only, never touches user data)" -Force | Out-Null
-    Write-Host "  Scheduled Task 'DotfilesWeeklyClean' registered (Sundays 14:00, AC-only)."
-} catch {
-    Write-Warning "Could not register scheduled task (try running elevated): $_"
-}
-
-# ---------------------------------------------------------------------------
-# 8. Privacy & Permission Audit (and optional hardening)
-# ---------------------------------------------------------------------------
-Write-Host "==> 8. Running Windows privacy & permissions check..." -ForegroundColor Cyan
-if ($HardenPrivacy) {
-    & (Join-Path $PSScriptRoot "privacy-permissions.ps1") -Harden
-} else {
-    & (Join-Path $PSScriptRoot "privacy-permissions.ps1") -ReportOnly
-}
-
-# ---------------------------------------------------------------------------
-# 9. Fetch aesthetic-wallpapers (static images only, skipping GIFs)
-# ---------------------------------------------------------------------------
-Write-Host "==> 9. Fetching aesthetic-wallpapers into Pictures\Wallpapers (excluding GIFs)..." -ForegroundColor Cyan
-$WallTarget = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Wallpapers\aesthetic-wallpapers"
-if (-not (Test-Path $WallTarget) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    New-Item -ItemType Directory -Path (Split-Path $WallTarget) -Force | Out-Null
-    git clone --depth 1 --filter=blob:none --no-checkout https://github.com/D3Ext/aesthetic-wallpapers.git $WallTarget
-    if ($LASTEXITCODE -eq 0) {
-        git -C $WallTarget sparse-checkout set --no-cone '/images/*' '!*.gif' '!*.GIF'
-        git -C $WallTarget checkout
-        Get-ChildItem -Path $WallTarget -Recurse -Filter *.gif -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    try {
+        powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 be337238-0d82-4146-a960-4f3749d470c7 0 | Out-Null
+        powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 be337238-0d82-4146-a960-4f3749d470c7 2 | Out-Null
+        powercfg /setactive SCHEME_CURRENT | Out-Null
+        Write-Host "  Applied Gradle single-JDK, uv system-Python, and Battery CPU Turbo OFF."
+    } catch {
+        Write-Warning "Could not update powercfg boost mode: $_"
     }
-} else {
-    Write-Host "  aesthetic-wallpapers already present (or git missing)."
 }
 
-Write-Host "`n==> Windows Bootstrap Complete!" -ForegroundColor Green
-Write-Host "    Commands available in new terminals: clean-preview, clean-system, runtime-audit, privacy-audit" -ForegroundColor Gray
+function Step-ProfileAndCleaner {
+    $ScriptsDir = Join-Path $env:LOCALAPPDATA "dotfiles-scripts"
+    New-Item -ItemType Directory -Path $ScriptsDir -Force | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot "clean-system.ps1")        $ScriptsDir -Force
+    Copy-Item (Join-Path $PSScriptRoot "runtime-audit.ps1")       $ScriptsDir -Force
+    Copy-Item (Join-Path $PSScriptRoot "privacy-permissions.ps1") $ScriptsDir -Force
+
+    foreach ($profPath in @(
+        (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "PowerShell\Microsoft.PowerShell_profile.ps1"),
+        (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
+    )) {
+        New-Item -ItemType Directory -Path (Split-Path $profPath) -Force | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot "profile.ps1") $profPath -Force
+    }
+
+    try {
+        $CleanScript = Join-Path $ScriptsDir "clean-system.ps1"
+        $Action   = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$CleanScript`""
+        $Trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 2:00PM
+        $Settings = New-ScheduledTaskSettingsSet -DisallowDemandStart:$false -StartWhenAvailable -DontStopIfGoingOnBatteries:$false -DisallowStartIfOnBatteries
+        Register-ScheduledTask -TaskName "DotfilesWeeklyClean" -Action $Action -Trigger $Trigger -Settings $Settings -Description "Weekly safe cache cleaner from my-rig (AC-only)" -Force | Out-Null
+        Write-Host "  Installed PowerShell profile & AC-only weekly cleaner task."
+    } catch {
+        Write-Warning "Could not register scheduled task (try running elevated): $_"
+    }
+}
+
+function Step-Privacy {
+    if ($HardenPrivacy) {
+        & (Join-Path $PSScriptRoot "privacy-permissions.ps1") -Harden
+    } else {
+        & (Join-Path $PSScriptRoot "privacy-permissions.ps1") -ReportOnly
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Multi-Run Drift Detection Mode
+# ---------------------------------------------------------------------------
+function Invoke-DriftMode {
+    Write-Host "==> Previous setup completed — checking for uninstalled apps or changed configs..." -ForegroundColor Cyan
+    $missingApps = if (-not $SkipApps) { Get-MissingWingetApps $DesiredApps } else { @() }
+    $driftedPol  = Get-DriftedBravePolicies
+
+    $driftedFiles = @()
+    $gradleDst = Join-Path $env:USERPROFILE ".gradle\gradle.properties"
+    $gradleSrc = Join-Path $RepoRoot ".gradle\gradle.properties"
+    if (-not (Test-Path $gradleDst) -or ((Get-FileHash $gradleDst).Hash -ne (Get-FileHash $gradleSrc).Hash)) {
+        $driftedFiles += ".gradle\gradle.properties"
+    }
+    $ps7Prof = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "PowerShell\Microsoft.PowerShell_profile.ps1"
+    $psSrc   = Join-Path $PSScriptRoot "profile.ps1"
+    if (-not (Test-Path $ps7Prof) -or ((Get-FileHash $ps7Prof).Hash -ne (Get-FileHash $psSrc).Hash)) {
+        $driftedFiles += "PowerShell profile.ps1"
+    }
+    $taskMissing = $null -eq (Get-ScheduledTask -TaskName "DotfilesWeeklyClean" -ErrorAction SilentlyContinue)
+    $wallTarget  = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Wallpapers\aesthetic-wallpapers"
+    $wallMissing = -not (Test-Path $wallTarget)
+
+    $totalDrift = $missingApps.Count + $driftedPol.Count + $driftedFiles.Count + ([int]$taskMissing) + ([int]$wallMissing)
+    if ($totalDrift -eq 0) {
+        Write-Host "Already up to date — no apps uninstalled and no configs changed. Nothing to do." -ForegroundColor Green
+        return
+    }
+
+    Write-Host "`nDetected changes since last run:" -ForegroundColor Yellow
+    if ($missingApps.Count -gt 0)  { Write-Host "  * Missing apps ($($missingApps.Count)): $($missingApps -join ', ')" }
+    if ($driftedPol.Count -gt 0)   { Write-Host "  * Changed/missing Brave policies ($($driftedPol.Count)): $($driftedPol -join ', ')" }
+    if ($driftedFiles.Count -gt 0) { Write-Host "  * Changed/missing configs: $($driftedFiles -join ', ')" }
+    if ($taskMissing)              { Write-Host "  * Weekly cleaner task missing: DotfilesWeeklyClean" }
+    if ($wallMissing)              { Write-Host "  * Missing aesthetic-wallpapers" }
+
+    if ($Check) {
+        Write-Host "`n(Read-only -Check mode; re-run without -Check to selectively restore.)" -ForegroundColor Gray
+        return
+    }
+
+    if ($missingApps.Count -gt 0 -and (Confirm-Action "Reinstall ONLY the $($missingApps.Count) missing app(s)?")) {
+        Step-InstallApps -OnlyIds $missingApps
+    }
+    if ($driftedPol.Count -gt 0 -and (Confirm-Action "Restore changed Brave Registry policies?")) {
+        Step-BravePolicies
+    }
+    if (($driftedFiles.Count -gt 0 -or $taskMissing) -and (Confirm-Action "Restore changed config files / scheduled task?")) {
+        Step-RuntimeAndPower
+        Step-ProfileAndCleaner
+    }
+    if ($wallMissing -and (Confirm-Action "Fetch missing aesthetic-wallpapers (excluding GIFs)?")) {
+        Step-ParallelRepos
+    }
+    Write-Host "`nSelective restore complete!" -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------
+# Main Entrypoint
+# ---------------------------------------------------------------------------
+Write-Host "==> my-rig Windows Bootstrap (Repo: $RepoRoot | Admin: $IsAdmin)" -ForegroundColor Cyan
+
+if ($Check -or (Test-StepDone "__completed__")) {
+    Invoke-DriftMode
+    exit 0
+}
+
+function Invoke-CheckpointedStep([string]$Key, [string]$Label, [scriptblock]$Body) {
+    if (Test-StepDone $Key) {
+        Write-Host "==> [SKIP - already completed] $Label" -ForegroundColor DarkGray
+        return
+    }
+    Write-Host "==> [RUN] $Label" -ForegroundColor Cyan
+    & $Body
+    Set-StepDone $Key
+}
+
+try {
+    Invoke-CheckpointedStep "apps"            "1/6 Fast winget setup & missing curated apps"         { Step-InstallApps }
+    Invoke-CheckpointedStep "brave_policies"  "2/6 Brave debloat, Energy Saver & Web Store policies" { Step-BravePolicies }
+    Invoke-CheckpointedStep "parallel_repos"  "3/6 Parallel GitHub Brave extensions & wallpapers"    { Step-ParallelRepos }
+    Invoke-CheckpointedStep "brave_defaults"  "4/6 Sanitized Brave UI & adblock defaults"            { Step-BraveDefaults }
+    Invoke-CheckpointedStep "runtime_power"   "5/6 Gradle single-JDK, uv & Battery CPU Turbo OFF"    { Step-RuntimeAndPower }
+    Invoke-CheckpointedStep "profile_cleaner" "6/6 PowerShell live profile, cleaner task & privacy"  { Step-ProfileAndCleaner; Step-Privacy }
+
+    Set-StepDone "__completed__"
+    Write-Host "`n==> Windows Bootstrap Complete! Checkpoint saved (re-runs will only check for drift)." -ForegroundColor Green
+    Write-Host "    Commands in new terminals: clean-preview, clean-system, runtime-audit, privacy-audit" -ForegroundColor Gray
+} catch {
+    Write-Warning "Paused/interrupted — completed steps are saved in $StateFile. Re-run bootstrap.ps1 to resume."
+    throw
+}

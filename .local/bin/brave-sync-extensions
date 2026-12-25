@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
 Configure ~/.config/brave-flags.conf with Wayland + VA-API hardware video decode flags
-and clone/update personal GitHub browser extensions automatically.
+and clone/update personal GitHub browser extensions in parallel with manifest validation.
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 HOME = Path.home()
 CFG_FILE = HOME / ".config/brave-local-extensions.json"
@@ -42,44 +44,66 @@ def strip_block(lines: list[str], begin: str, end: str) -> list[str]:
     return out
 
 
+def sync_single_extension(entry: dict) -> Optional[str]:
+    name = entry["name"]
+    repo = entry["repo"]
+    subdir = entry.get("subdir", "").strip("/")
+    target = EXT_DIR / name
+
+    if (target / ".git").exists():
+        subprocess.run(
+            ["git", "-C", str(target), "pull", "--ff-only"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        subprocess.run(
+            ["git", "clone", "--depth", "1", repo, str(target)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+    ext_path = (target / subdir) if subdir else target
+    mf = ext_path / "manifest.json"
+    if mf.exists():
+        try:
+            mdata = json.loads(mf.read_text(encoding="utf-8"))
+            if mdata.get("manifest_version") in (2, 3) and mdata.get("version"):
+                return str(ext_path)
+            print(f"  [warn] skipping {name}: not a valid Chromium extension manifest", file=sys.stderr)
+        except Exception as exc:
+            print(f"  [warn] skipping {name}: invalid manifest.json ({exc})", file=sys.stderr)
+    else:
+        print(f"  [warn] manifest.json not found in {ext_path}", file=sys.stderr)
+    return None
+
+
 def main() -> int:
-    load_paths = []
+    load_paths: list[str] = []
     if CFG_FILE.exists():
         data = json.loads(CFG_FILE.read_text(encoding="utf-8"))
+        entries = data.get("extensions", [])
         EXT_DIR.mkdir(parents=True, exist_ok=True)
-        for entry in data.get("extensions", []):
-            name = entry["name"]
-            repo = entry["repo"]
-            subdir = entry.get("subdir", "").strip("/")
-            target = EXT_DIR / name
-
-            if (target / ".git").exists():
-                print(f"==> Updating {name}...")
-                subprocess.run(["git", "-C", str(target), "pull", "--ff-only"], check=False)
-            else:
-                print(f"==> Cloning {name} from {repo}...")
-                subprocess.run(["git", "clone", "--depth", "1", repo, str(target)], check=False)
-
-            ext_path = (target / subdir) if subdir else target
-            mf = ext_path / "manifest.json"
-            if mf.exists():
-                try:
-                    mdata = json.loads(mf.read_text(encoding="utf-8"))
-                    if mdata.get("manifest_version") in (2, 3) and mdata.get("version"):
-                        load_paths.append(str(ext_path))
-                    else:
-                        print(f"  [warn] skipping {name}: not a valid Chromium extension manifest", file=sys.stderr)
-                except Exception as exc:
-                    print(f"  [warn] skipping {name}: invalid manifest.json ({exc})", file=sys.stderr)
-            else:
-                print(f"  [warn] manifest.json not found in {ext_path}", file=sys.stderr)
+        if entries:
+            print(f"==> Syncing {len(entries)} GitHub Brave extensions in parallel...")
+            results: dict[str, Optional[str]] = {}
+            with ThreadPoolExecutor(max_workers=min(4, len(entries))) as ex:
+                fut_map = {ex.submit(sync_single_extension, e): e["name"] for e in entries}
+                for fut in as_completed(fut_map):
+                    results[fut_map[fut]] = fut.result()
+            # Keep deterministic order from config file
+            for e in entries:
+                p = results.get(e["name"])
+                if p:
+                    load_paths.append(p)
 
     existing = FLAGS_FILE.read_text(encoding="utf-8").splitlines() if FLAGS_FILE.exists() else []
     kept = strip_block(existing, PERF_BEGIN, PERF_END)
     kept = strip_block(kept, EXT_BEGIN, EXT_END)
     kept = [ln for ln in kept if ln.strip()]
 
-    # Managed Wayland + VA-API hardware video decode flags (auto-detected, crash-safe)
     perf_block = [
         PERF_BEGIN,
         "--ozone-platform-hint=auto",

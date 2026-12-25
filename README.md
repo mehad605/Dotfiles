@@ -11,9 +11,11 @@ Personal provisioning, optimization, Material You theming, and automated mainten
 
 ```bash
 git clone https://github.com/mehad605/my-rig ~/my-rig
-~/my-rig/bootstrap.sh             # Full restore (auto-detects COSMIC vs KDE/GNOME/Hyprland/Niri)
-~/my-rig/bootstrap.sh --universal # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
-~/my-rig/bootstrap.sh --minimal   # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+~/my-rig/bootstrap.sh               # Full restore (auto-resumes if interrupted; multi-run drift check after completion)
+~/my-rig/bootstrap.sh --universal   # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
+~/my-rig/bootstrap.sh --minimal     # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+~/my-rig/bootstrap.sh --check       # Read-only drift & status check (shows uninstalled apps / changed configs)
+~/my-rig/bootstrap.sh --reset-state # Clear saved checkpoint and run from step 1
 ```
 
 To install/update just the curated apps later:
@@ -58,8 +60,9 @@ Run in an elevated PowerShell window:
 ```powershell
 git clone https://github.com/mehad605/my-rig $HOME\my-rig
 cd $HOME\my-rig
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (auto-resumes; multi-run drift check)
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat
 ```
 
