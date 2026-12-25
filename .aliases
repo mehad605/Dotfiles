@@ -358,3 +358,5 @@ alias hz144='$HOME/.local/bin/cosmic-auto-refresh --force 144'
 # Safe Automated Maintenance (runs weekly via systemd timers; run manually anytime)
 alias clean-system='$HOME/.local/bin/cosmic-auto-clean'
 alias clean-preview='$HOME/.local/bin/cosmic-auto-clean --dry-run'
+alias runtime-audit='$HOME/.local/bin/runtime-audit'
+alias system-explain='$HOME/.local/bin/system-explain'

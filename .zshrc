@@ -450,3 +450,7 @@ myip() {
 
 # Added by Antigravity CLI installer
 export PATH="$HOME/.local/bin:$PATH"
+
+# WHY: Prefer system Python in `uv` to avoid downloading duplicate Python copies unless required.
+# IF THIS BREAKS: Override per-command with `UV_PYTHON_PREFERENCE=managed uv ...` (see ~/Dotfiles/SYSTEM_NOTES.md)
+export UV_PYTHON_PREFERENCE=system

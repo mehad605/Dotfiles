@@ -1,0 +1,46 @@
+# SYSTEM_NOTES.md — Self-Documenting Architecture & Troubleshooting Manifest
+
+> **For any human or AI assistant troubleshooting this machine:**
+> Run `system-explain` to see live status of every subsystem below.
+> All user configs live in `~/Dotfiles/` (managed via GNU Stow into `~`) and
+> system `/etc/` templates live in `~/Dotfiles/system/etc/`.
+> **NEVER delete `~/Downloads`, `~/Documents`, `~/Shared_Storage`, `~/.t3`, `~/.lmstudio`, `~/Android`, or `~/.config/BraveSoftware`.**
+
+---
+
+## 1. Power, Refresh Rate, CPU Turbo & Battery Stack
+| Subsystem | Files / Services | WHY It Was Done | Safe Troubleshooting / Rollback |
+| :--- | :--- | :--- | :--- |
+| **AC + Wi-Fi Refresh Rate** | `~/.local/bin/cosmic-auto-refresh`, `~/.config/cosmic-refresh/config.json`, `cosmic-auto-refresh.service` (user) | Laptop `eDP-1` is 144 Hz. Runs 144 Hz on AC (office), drops to 60 Hz on battery or any Wi-Fi in `low_power_ssids` (home power bill). Uses event monitors (`upower`/`nmcli`, 0% idle CPU). | `refresh-status`, `hz60`, `hz144`, `add-wifi`, `remove-wifi "<SSID>"`. Disable: `systemctl --user disable --now cosmic-auto-refresh.service`. |
+| **AC + Wi-Fi Intel Turbo** | `~/.local/bin/cosmic-auto-turbo`, `~/.config/cosmic-turbo/config.json`, `cosmic-auto-turbo.service` (user), `/etc/tmpfiles.d/intel-turbo.conf` | **Separate** Wi-Fi list from refresh rate. Keeps Turbo **ALWAYS OFF on battery** (`no_turbo=1`), OFF on AC + listed home Wi-Fi, ON otherwise. `tmpfiles.d` grants `wheel` group write access to `no_turbo` (no sudo needed). | `turbo-status`, `turbo-on`, `turbo-off`, `add-wifi-cpu`, `remove-wifi-cpu "<SSID>"`. Disable: `systemctl --user disable --now cosmic-auto-turbo.service`. |
+| **Hybrid GPU + RTD3** | `~/.aliases` (`integrated`/`hybrid`/`dedicated`/`gpu-status`), `/etc/modprobe.d/nvidia.conf`, `/etc/udev/rules.d/80-nvidia-pm.rules` | HDMI is wired to NVIDIA GTX 1650. Hybrid `--rtd3` keeps HDMI working while letting dGPU drop to ~0W when idle/unplugged. `nvidia-suspend/resume/hibernate` enabled; `nvidia-persistenced/powerd` disabled so GPU sleeps. | Check `gpu-status`. Switch with `hybrid` or `integrated`. |
+| **ASUS Battery 80% Cap** | `/etc/asusd/asusd.ron` (`charge_control_end_threshold: 80`), `asusd.service` | Preserves battery health while plugged in at home/office. | Temporarily allow 100%: `asusctl battery limit 100`. |
+| **Powertop + Mouse Lag Fix** | `/etc/systemd/system/powertop.service`, `/etc/udev/rules.d/99-disable-mouse-autosuspend.rules` | `powertop --auto-tune` lowers idle wattage, but puts USB mice to sleep causing wake lag. The udev rule + `ExecStartPost` exempt ALL USB HID boot mice (`03:02`, `046d`, `0000:3825`). | If a new mouse lags: check `cat /sys/bus/usb/devices/*/power/control` and add its `idVendor` to `99-disable-mouse-autosuspend.rules`. |
+| **Native Touchpad Auto-Disable** | `~/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad` (`state: DisabledOnExternalMouse`) | Replaced an older root `evtest --grab` daemon with COSMIC's native libinput setting (0 background processes). | `touchpad-on`, `touchpad-auto`, `touchpad-off`. |
+
+---
+
+## 2. Wallpaper Selector & Full Material You Theming
+| Subsystem | Files / Services | WHY It Was Done | Safe Troubleshooting / Rollback |
+| :--- | :--- | :--- | :--- |
+| **COSMIC WallPicker (`Alt+L`)** | `~/.local/share/cosmic-wallpicker/wallpicker.py`, `~/.local/bin/cosmic-wallpicker`, `awww-daemon` | Fast PyQt6 skewed-parallelogram/M3 wallpaper picker for 1,200+ static + animated GIF wallpapers with `awww` Wayland background-layer circular ripple (`0%` idle cost) & on-demand Real-ESRGAN Vulkan 4K/GIF upscaling (`Ctrl+U`). | If ripple fails: check `awww query` or start `awww-daemon &`. |
+| **Matugen Material 3 Sync** | `~/.local/share/cosmic-wallpicker/theme_sync.py` | Runs `matugen 4.2` once on wallpaper change (~30 ms) and writes COSMIC **v2 hex RON** themes (`CosmicTheme.Dark/v2/*`), MoreWaita-Matugen 3D folders (`MoreWaita-Matugen-A/B`), GTK3/4 `settings.ini`, Kitty `current-theme.conf` (`SIGUSR1`), Rofi `matugen-colors.rasi`, and VS Code `workbench.colorCustomizations`. | Toggle off inside WallPicker (`Theme: Off`) or run `theme-sync <image>`. Note: COSMIC 1.12 watches `v2/` (hex strings), NOT `v1/`. |
+
+---
+
+## 3. Storage Optimization, Runtime Sharing & Auto-Maintenance
+| Subsystem | Files / Services | WHY It Was Done | Safe Troubleshooting / Rollback |
+| :--- | :--- | :--- | :--- |
+| **Weekly User Cache Cleaner** | `~/.local/bin/cosmic-auto-clean`, `cosmic-clean-user.timer` (user) | Prevents 40+ GB cache buildup (`paru`, old Trash >30d, stale Gradle/Maven/Cargo >30d, old Claude/agy binaries, `awww` >14d, large `npm`/Brave HTTP caches). Never touches personal files/configs. | Preview: `clean-preview`. Run: `clean-system`. Disable: `systemctl --user disable --now cosmic-clean-user.timer`. |
+| **Weekly Pacman Cache** | `paccache.timer` + `/etc/systemd/system/paccache.service.d/keep-1.conf` | Keeps 1 rollback version of installed packages (`-rk1`) and drops uninstalled tarballs (`-ruk0`). | Disable: `sudo systemctl disable --now paccache.timer`. |
+| **Weekly Btrfs Dedup (AC-only)** | `/etc/systemd/system/btrfs-dedup.{service,timer}` (`duperemove`) | Merges identical data blocks across `/opt` & `/usr/lib` (Electron apps, libs) via Btrfs CoW reflinks with zero app breakage. Runs ONLY on AC power (`ConditionACPower=true`). | Disable: `sudo systemctl disable --now btrfs-dedup.timer` and `sudo rm -f /var/cache/duperemove.hash`. |
+| **Gradle Single-JDK Policy** | `~/.gradle/gradle.properties` (`auto-download=false`, `fromEnv=JAVA_HOME`) | Stops Gradle from secretly downloading duplicate 500 MB JDKs; reuses system JDK (`/usr/lib/jvm/java-21-openjdk`). | **If a build says "Cannot find Java installation matching languageVersion=17":** install `sudo pacman -S jdk17-openjdk` or run Gradle with `-Porg.gradle.java.installations.auto-download=true`. |
+| **uv System-Python Preference** | `~/.zshrc` (`export UV_PYTHON_PREFERENCE=system`) | Tells `uv` to reuse system Python first before downloading extra Python versions. | Override per-command: `UV_PYTHON_PREFERENCE=managed uv ...`. |
+| **Interactive Runtime Audit** | `~/.local/bin/runtime-audit` | Zero-AI interactive prompt to inspect/remove duplicate JDK, Node, Python, Rust, or Claude versions. | Run `runtime-audit` (or `runtime-audit --report`). |
+
+---
+
+## 4. Brave Browser Extension Automation
+- **Web Store (18 extensions):** `/etc/brave/policies/managed/extensions.json` (`installation_mode: "normal_installed"` — auto-installs silently on fresh machine, still removable in Brave UI).
+- **Local GitHub Extensions (5 repos):** `~/.config/brave-local-extensions.json` + `~/.local/bin/brave-sync-extensions` → clones into `~/.local/share/brave-extensions/` and writes `--load-extension=...` into `~/.config/brave-flags.conf`.
+- **If an extension causes Brave issues:** Remove it from `~/.config/brave-local-extensions.json` and re-run `brave-sync-extensions` (or edit `~/.config/brave-flags.conf`).

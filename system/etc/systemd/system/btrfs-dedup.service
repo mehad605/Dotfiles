@@ -1,0 +1,17 @@
+# WHY: Transparently deduplicates identical data blocks on Btrfs (e.g. duplicated
+# Electron/Chromium files in /opt, shared libraries, duplicate assets) via CoW reflinks.
+# Safe: every app still sees its own independent file; zero breakage.
+# Runs ONLY on AC power (ConditionACPower=true) at lowest CPU/IO priority.
+# IF THIS BREAKS: Disable via `sudo systemctl disable --now btrfs-dedup.timer`
+# and remove `/var/cache/duperemove.hash`. No user files are ever deleted by duperemove.
+# Full system manifest: ~/Dotfiles/SYSTEM_NOTES.md
+
+[Unit]
+Description=Weekly AC-Only Btrfs Extent Deduplication (duperemove)
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/duperemove -rd --hashfile=/var/cache/duperemove.hash --skip-zeroes /opt /usr/lib

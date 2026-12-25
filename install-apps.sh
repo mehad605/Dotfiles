@@ -24,7 +24,7 @@ CORE_PKGS=(
   stow git github-cli curl wget rsync rclone unzip unrar
   zsh zsh-completions eza bat fzf ripgrep zoxide
   btop nvtop duf ncdu fastfetch micro nano
-  pacman-contrib btrfs-assistant snapper ufw
+  pacman-contrib btrfs-assistant snapper duperemove ufw
   networkmanager upower powertop thermald cpupower
   python python-pyqt6 python-pillow qt6-wayland uv
 )

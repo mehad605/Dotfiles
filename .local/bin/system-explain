@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Self-documenting live system inspector for humans & future AI assistants.
+# Prints live state of all custom services, power/refresh/turbo/GPU policies,
+# runtime-sharing configs, and points directly to ~/Dotfiles/SYSTEM_NOTES.md.
+
+set -u
+
+echo "====================================================================="
+echo "  CUSTOM SYSTEM DIAGNOSTIC SUMMARY  (Read ~/Dotfiles/SYSTEM_NOTES.md)"
+echo "====================================================================="
+
+echo ""
+echo "--- 1. Refresh Rate & CPU Turbo Policies ---"
+"$HOME/.local/bin/cosmic-auto-refresh" --status 2>/dev/null || echo "cosmic-auto-refresh unavailable"
+echo ""
+"$HOME/.local/bin/cosmic-auto-turbo" --status 2>/dev/null || echo "cosmic-auto-turbo unavailable"
+
+echo ""
+echo "--- 2. Power, Battery, GPU & Touchpad ---"
+echo "EnvyControl : $(envycontrol --query 2>/dev/null || echo unknown)"
+echo "Battery cap : $(grep -m1 charge_control_end_threshold /etc/asusd/asusd.ron 2>/dev/null | tr -d ' ,' || echo unknown)"
+echo "Touchpad    : $(grep -m1 'state:' "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad" 2>/dev/null | tr -d ' ,' || echo unknown)"
+echo "Disk (/)    : $(df -h / | awk 'NR==2 {print $3 " used / " $2 " (" $5 ", " $4 " free)"}')"
+
+echo ""
+echo "--- 3. Custom System & User Timers/Services ---"
+for s in powertop.service thermald.service asusd.service paccache.timer btrfs-dedup.timer; do
+  printf "  [sys]  %-28s %s\n" "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
+done
+for s in cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer; do
+  printf "  [user] %-28s %s\n" "$s" "$(systemctl --user is-active "$s" 2>/dev/null || echo inactive)"
+done
+
+echo ""
+echo "--- 4. Runtime Sharing & Duplication Check ---"
+echo "UV_PYTHON_PREFERENCE=${UV_PYTHON_PREFERENCE:-<unset>}"
+echo "Gradle properties: $(grep -E '^org\.gradle\.java' "$HOME/.gradle/gradle.properties" 2>/dev/null | tr '\n' ' ' || echo none)"
+"$HOME/.local/bin/runtime-audit" --report 2>/dev/null || true
+
+echo ""
+echo "====================================================================="
+echo "  Full WHY / HOW / SAFE ROLLBACK docs: $HOME/Dotfiles/SYSTEM_NOTES.md"
+echo "====================================================================="
+if [ "${1:-}" = "--full" ] && [ -f "$HOME/Dotfiles/SYSTEM_NOTES.md" ]; then
+  echo ""
+  cat "$HOME/Dotfiles/SYSTEM_NOTES.md"
+fi

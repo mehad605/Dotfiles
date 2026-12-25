@@ -44,6 +44,8 @@ chmod +x \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
   "$DOT/.local/bin/brave-sync-extensions" \
+  "$DOT/.local/bin/runtime-audit" \
+  "$DOT/.local/bin/system-explain" \
   "$DOT/.local/bin/add-wifi" \
   "$DOT/.local/bin/add-wifi-cpu" \
   "$DOT/.local/bin/game-auto-gpu" \
@@ -62,8 +64,8 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb
 sudo systemctl daemon-reload
 
-echo "==> 6. Enabling system power, thermal & weekly pacman cache timers..."
-sudo systemctl enable --now powertop.service thermald.service paccache.timer 2>/dev/null || true
+echo "==> 6. Enabling system power, thermal, pacman cache & Btrfs dedup timers..."
+sudo systemctl enable --now powertop.service thermald.service paccache.timer btrfs-dedup.timer 2>/dev/null || true
 if systemctl list-unit-files | grep -q '^asusd.service'; then
   sudo systemctl enable --now asusd.service 2>/dev/null || true
   asusctl battery limit 80 2>/dev/null || true
