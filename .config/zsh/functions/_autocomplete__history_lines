@@ -123,14 +123,14 @@ _autocomplete__history_lines() {
   # Avoid line wrapping
   clean_displays=( ${(@mr:COLUMNS-1:)clean_displays} )
 
-  # Sleek fzf-tab-style colors: dim '›' pointer, crisp bold accent match (NO background box), subtle dark selection bar
+  # Sleek fzf-tab-style colors: crisp bold green match (high contrast, NO background box), subtle dark selection bar
   local -P prepat='  (›) '
   local -P groups="${(l:$(( 2 * $#words[CURRENT] ))::=0:):-}"
   _comp_colors=(
-      "=(#b)${prepat}${lbuffer}(${query})${rbuffer}${rbuffer:+[[:blank:]]#}=38;5;248=2;35=0=0=1;35$groups"
-      "=(#b)${prepat}${lbuffer}(${query})*=38;5;248=2;35=0=1;35$groups"
-      "=(#b)${prepat}${lbuffer}(*)=38;5;248=2;35=0"
-      "=(#b)${prepat}*=38;5;248=2;35"
+      "=(#b)${prepat}${lbuffer}(${query})${rbuffer}${rbuffer:+[[:blank:]]#}=38;5;248=2;32=0=0=1;32$groups"
+      "=(#b)${prepat}${lbuffer}(${query})*=38;5;248=2;32=0=1;32$groups"
+      "=(#b)${prepat}${lbuffer}(*)=38;5;248=2;32=0"
+      "=(#b)${prepat}*=38;5;248=2;32"
       "ma=1;38;5;255;48;5;237"
   )
 

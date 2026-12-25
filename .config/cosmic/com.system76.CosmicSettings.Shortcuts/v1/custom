@@ -11,7 +11,7 @@
         ],
         key: "Print",
         description: Some("Flameshot Monitor"),
-    ): Spawn("sh -c \"$HOME/.config/flameshot/monitor_screenshot.sh\""),
+    ): Spawn("sh -c \"$HOME/.local/bin/cosmic-screenshot-wrap monitor\""),
     (
         modifiers: [
             Super,
@@ -22,7 +22,7 @@
         modifiers: [],
         key: "Print",
         description: Some("Flameshot Area"),
-    ): Spawn("env XDG_CURRENT_DESKTOP=Sway flameshot gui"),
+    ): Spawn("sh -c \"$HOME/.local/bin/cosmic-screenshot-wrap area\""),
     (
         modifiers: [
             Super,

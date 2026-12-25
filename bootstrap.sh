@@ -73,6 +73,7 @@ echo "==> 3. Stowing user dotfiles into $HOME via GNU Stow..."
 chmod +x \
   "$DOT/.local/bin/cosmic-wallpicker" \
   "$DOT/.local/bin/cosmic-clip" \
+  "$DOT/.local/bin/cosmic-screenshot-wrap" \
   "$DOT/.local/bin/cosmic-auto-refresh" \
   "$DOT/.local/bin/cosmic-auto-turbo" \
   "$DOT/.local/bin/cosmic-auto-clean" \
