@@ -1,43 +1,75 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Portable CachyOS + COSMIC Full System Bootstrap
-# Restores:
-#   1. All packages (WallPicker, Matugen, awww, Papirus, Powertop, Thermald,
-#      EnvyControl, asusctl, GNU Stow, eza, ddcutil, etc.)
-#   2. MoreWaita icon theme + Real-ESRGAN Vulkan 4K/GIF upscaler
-#   3. User dotfiles via GNU Stow (cd ~/Dotfiles && stow -t ~ .)
-#   4. System /etc/ power, GPU, mouse, RAPL, DDC, Turbo & ASUS battery configs
-#   5. System & user services (powertop, thermald, nvidia sleep, cosmic-auto-refresh,
-#      cosmic-auto-turbo, awww-daemon)
+# Portable Linux Bootstrap (CachyOS / Arch / Fedora / Ubuntu + ANY DE/WM)
+#
+# Modes:
+#   ./bootstrap.sh              # Auto-detects distro & DE (COSMIC full, or Universal on KDE/GNOME/Hyprland/Niri)
+#   ./bootstrap.sh --universal  # DE-agnostic universal optimizations ONLY (skips COSMIC configs & WallPicker)
+#   ./bootstrap.sh --minimal    # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+#
+# Universal optimizations installed on EVERY Linux distro & DE/WM:
+#   - Shell (.zshrc, .aliases, Kitty, btop, micro, audio-dual-on/off)
+#   - Power & Battery: powertop + ALL USB HID mouse lag fix, thermald, asusd 80% cap,
+#     NVIDIA Hybrid RTD3, independent AC+Wi-Fi refresh switcher (COSMIC/KDE/Hyprland/Niri/Sway/X11)
+#     & independent AC+Wi-Fi Intel Turbo switcher (always OFF on battery)
+#   - Storage & Runtime Sharing: weekly safe cache cleaner, paccache (Arch), AC-only Btrfs dedup,
+#     journald 150M cap, Gradle single-JDK, uv system-Python preference, runtime-audit, system-explain
+#   - Brave Browser: 18 Web Store extensions policy + 5 local GitHub extensions auto-loader
 # =============================================================================
 
 set -euo pipefail
 
 DOT="${DOT:-$HOME/Dotfiles}"
+UNIVERSAL_ONLY=0
+APP_ARGS=()
 
-echo "==> 1. Installing curated software (latest versions + dependencies)..."
-"$DOT/install-apps.sh" "$@"
+for arg in "$@"; do
+  case "$arg" in
+    --universal) UNIVERSAL_ONLY=1 ;;
+    --minimal) APP_ARGS+=("--minimal") ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
 
-echo "==> 2. Installing MoreWaita icon theme..."
-if [ ! -d "$HOME/.local/share/icons/MoreWaita" ]; then
-  mkdir -p "$HOME/.local/share/icons"
-  git clone --depth 1 https://github.com/somepaulo/MoreWaita.git "$HOME/.local/share/icons/MoreWaita"
-  rm -rf "$HOME/.local/share/icons/MoreWaita/.git"
-  gtk-update-icon-cache -f -q "$HOME/.local/share/icons/MoreWaita" || true
+DE_LOWER="$(echo "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
+IS_COSMIC=0
+if [ "$UNIVERSAL_ONLY" -eq 0 ] && [[ "$DE_LOWER" == *cosmic* ]]; then
+  IS_COSMIC=1
 fi
 
-echo "==> 3. Installing Real-ESRGAN Vulkan (4K & GIF upscaler)..."
-ESRGAN_DIR="$DOT/.local/share/cosmic-wallpicker/realesrgan"
-if [ ! -x "$ESRGAN_DIR/realesrgan-ncnn-vulkan" ]; then
-  mkdir -p "$ESRGAN_DIR"
-  tmp_zip="$(mktemp)"
-  curl -fsSL -o "$tmp_zip" "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
-  unzip -o "$tmp_zip" -d "$ESRGAN_DIR" >/dev/null
-  rm -f "$tmp_zip" "$ESRGAN_DIR/input.jpg" "$ESRGAN_DIR/input2.jpg" "$ESRGAN_DIR/onepiece_demo.mp4"
-  chmod +x "$ESRGAN_DIR/realesrgan-ncnn-vulkan"
+echo "==> Detected Desktop: ${XDG_CURRENT_DESKTOP:-unknown} | Mode: $([ "$IS_COSMIC" -eq 1 ] && echo 'COSMIC + Universal' || echo 'Universal (DE-agnostic)')"
+
+echo "==> 1. Installing packages for this distro..."
+if command -v pacman >/dev/null 2>&1; then
+  "$DOT/install-apps.sh" "${APP_ARGS[@]}"
+elif command -v dnf >/dev/null 2>&1; then
+  sudo dnf install -y stow git curl unzip powertop thermald NetworkManager upower python3 duperemove kitty zsh btop || true
+elif command -v apt >/dev/null 2>&1; then
+  sudo apt update && sudo apt install -y stow git curl unzip powertop thermald network-manager upower python3 duperemove kitty zsh btop || true
+else
+  echo "  [info] Unsupported package manager; skipping automatic package install."
 fi
 
-echo "==> 4. Stowing user dotfiles into $HOME via GNU Stow..."
+if [ "$IS_COSMIC" -eq 1 ]; then
+  echo "==> 2. Installing COSMIC extras (MoreWaita icons + Real-ESRGAN Vulkan)..."
+  if [ ! -d "$HOME/.local/share/icons/MoreWaita" ]; then
+    mkdir -p "$HOME/.local/share/icons"
+    git clone --depth 1 https://github.com/somepaulo/MoreWaita.git "$HOME/.local/share/icons/MoreWaita"
+    rm -rf "$HOME/.local/share/icons/MoreWaita/.git"
+    gtk-update-icon-cache -f -q "$HOME/.local/share/icons/MoreWaita" || true
+  fi
+  ESRGAN_DIR="$DOT/.local/share/cosmic-wallpicker/realesrgan"
+  if [ ! -x "$ESRGAN_DIR/realesrgan-ncnn-vulkan" ]; then
+    mkdir -p "$ESRGAN_DIR"
+    tmp_zip="$(mktemp)"
+    curl -fsSL -o "$tmp_zip" "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+    unzip -o "$tmp_zip" -d "$ESRGAN_DIR" >/dev/null
+    rm -f "$tmp_zip" "$ESRGAN_DIR/input.jpg" "$ESRGAN_DIR/input2.jpg" "$ESRGAN_DIR/onepiece_demo.mp4"
+    chmod +x "$ESRGAN_DIR/realesrgan-ncnn-vulkan"
+  fi
+fi
+
+echo "==> 3. Stowing user dotfiles into $HOME via GNU Stow..."
 chmod +x \
   "$DOT/.local/bin/cosmic-wallpicker" \
   "$DOT/.local/bin/cosmic-auto-refresh" \
@@ -52,9 +84,14 @@ chmod +x \
   "$DOT/.local/share/cosmic-wallpicker/wallpicker.py" \
   "$DOT/.local/share/cosmic-wallpicker/theme_sync.py" 2>/dev/null || true
 
-(cd "$DOT" && stow --restow -t "$HOME" .)
+if [ "$IS_COSMIC" -eq 1 ]; then
+  (cd "$DOT" && stow --restow -t "$HOME" .)
+else
+  # In --universal / non-COSMIC mode, skip COSMIC-only directories when stowing
+  (cd "$DOT" && stow --restow --ignore='^\.config/cosmic($|-wallpicker)' --ignore='^\.local/share/cosmic-wallpicker' --ignore='^\.config/autostart/awww-daemon\.desktop' -t "$HOME" .)
+fi
 
-echo "==> 5. Installing system /etc/ power, mouse, turbo, RAPL, DDC & ASUS configs..."
+echo "==> 4. Installing universal /etc/ power, mouse, turbo, RAPL, journald, Btrfs & Brave policies..."
 if [ -d "$DOT/system/etc" ]; then
   sudo cp -r "$DOT/system/etc/." /etc/
 fi
@@ -63,34 +100,35 @@ sudo systemd-tmpfiles --create /etc/tmpfiles.d/intel-turbo.conf 2>/dev/null || t
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb
 sudo systemctl daemon-reload
+sudo systemctl restart systemd-journald 2>/dev/null || true
 
-echo "==> 6. Enabling system power, thermal, pacman cache & Btrfs dedup timers..."
-sudo systemctl enable --now powertop.service thermald.service paccache.timer btrfs-dedup.timer 2>/dev/null || true
+echo "==> 5. Enabling universal system services & timers..."
+sudo systemctl enable --now powertop.service thermald.service 2>/dev/null || true
+if command -v paccache >/dev/null 2>&1; then
+  sudo systemctl enable --now paccache.timer 2>/dev/null || true
+fi
+if [ "$(findmnt -no FSTYPE / 2>/dev/null || true)" = "btrfs" ] && command -v duperemove >/dev/null 2>&1; then
+  sudo systemctl enable --now btrfs-dedup.timer 2>/dev/null || true
+fi
 if systemctl list-unit-files | grep -q '^asusd.service'; then
   sudo systemctl enable --now asusd.service 2>/dev/null || true
   asusctl battery limit 80 2>/dev/null || true
 fi
-
-# Configure hybrid RTD3 NVIDIA sleep if NVIDIA GPU + envycontrol are present
 if command -v envycontrol >/dev/null 2>&1 && lspci | grep -qi nvidia; then
   sudo systemctl disable --now nvidia-persistenced.service nvidia-powerd.service 2>/dev/null || true
   sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service 2>/dev/null || true
 fi
 
-echo "==> 7. Enabling user services & weekly safe cache cleaner timer..."
+echo "==> 6. Enabling universal user services & timers (AC/Wi-Fi refresh, Turbo & weekly cleaner)..."
 systemctl --user daemon-reload
 systemctl --user enable --now cosmic-auto-refresh.service cosmic-auto-turbo.service cosmic-clean-user.timer || true
 
-echo "==> 8. Syncing personal GitHub Brave extensions..."
-"$HOME/.local/bin/brave-sync-extensions" || true
-
-if [ -n "${WAYLAND_DISPLAY:-}" ] && ! awww query >/dev/null 2>&1; then
+if [ "$IS_COSMIC" -eq 1 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v awww-daemon >/dev/null 2>&1 && ! awww query >/dev/null 2>&1; then
   nohup awww-daemon >/dev/null 2>&1 &
 fi
 
+echo "==> 7. Syncing personal GitHub Brave extensions..."
+"$HOME/.local/bin/brave-sync-extensions" || true
+
 echo ""
-echo "==> Done! Your CachyOS + COSMIC setup is restored."
-echo "    - Press Alt+L for COSMIC WallPicker (Material You + ripple + 4K upscale)"
-echo "    - Run 'add-wifi' on home Wi-Fi for 60 Hz"
-echo "    - Run 'add-wifi-cpu' on home Wi-Fi for CPU Turbo OFF"
-echo "    - Run 'hybrid' / 'integrated' / 'gpu-status' for GPU power modes"
+echo "==> Done! Run 'system-explain' to verify every active optimization."

@@ -17,9 +17,10 @@ echo ""
 
 echo ""
 echo "--- 2. Power, Battery, GPU & Touchpad ---"
+echo "Desktop     : ${XDG_CURRENT_DESKTOP:-unknown} (${XDG_SESSION_TYPE:-unknown})"
 echo "EnvyControl : $(envycontrol --query 2>/dev/null || echo unknown)"
 echo "Battery cap : $(grep -m1 charge_control_end_threshold /etc/asusd/asusd.ron 2>/dev/null | tr -d ' ,' || echo unknown)"
-echo "Touchpad    : $(grep -m1 'state:' "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad" 2>/dev/null | tr -d ' ,' || echo unknown)"
+echo "Touchpad    : $(grep -m1 'state:' "$HOME/.config/cosmic/com.system76.CosmicComp/v1/input_touchpad" 2>/dev/null | tr -d ' ,' || echo DE-managed)"
 echo "Disk (/)    : $(df -h / | awk 'NR==2 {print $3 " used / " $2 " (" $5 ", " $4 " free)"}')"
 
 echo ""

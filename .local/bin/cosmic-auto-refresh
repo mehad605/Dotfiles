@@ -12,6 +12,7 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -70,45 +71,122 @@ def get_active_ssid() -> Optional[str]:
     return None
 
 
+def _detect_display_backend() -> str:
+    de = (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower()
+    if "cosmic" in de and shutil.which("cosmic-randr"):
+        return "cosmic-randr"
+    if "kde" in de and shutil.which("kscreen-doctor"):
+        return "kscreen-doctor"
+    if "hyprland" in de and shutil.which("hyprctl"):
+        return "hyprctl"
+    if "niri" in de and shutil.which("niri"):
+        return "niri"
+    if shutil.which("wlr-randr") and os.environ.get("WAYLAND_DISPLAY"):
+        return "wlr-randr"
+    if shutil.which("cosmic-randr"):
+        return "cosmic-randr"
+    if shutil.which("kscreen-doctor"):
+        return "kscreen-doctor"
+    if shutil.which("xrandr") and os.environ.get("DISPLAY"):
+        return "xrandr"
+    return "none"
+
+
 def get_current_hz(output: str) -> Optional[int]:
+    backend = _detect_display_backend()
     try:
-        raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True)
-        out = re.sub(r"\x1b\[[0-9;]*m", "", raw)
-        in_out = False
-        for line in out.splitlines():
-            if line and not line.startswith(" "):
-                in_out = line.startswith(f"{output} ")
-            elif in_out and "(current)" in line:
-                m = re.search(r"@\s*([\d.]+)\s*Hz", line)
-                if m:
-                    return int(round(float(m.group(1))))
+        if backend == "cosmic-randr":
+            raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True)
+            out = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+            in_out = False
+            for line in out.splitlines():
+                if line and not line.startswith(" "):
+                    in_out = line.startswith(f"{output} ")
+                elif in_out and "(current)" in line:
+                    m = re.search(r"@\s*([\d.]+)\s*Hz", line)
+                    if m:
+                        return int(round(float(m.group(1))))
+        elif backend == "kscreen-doctor":
+            raw = subprocess.check_output(["kscreen-doctor", "-o"], stderr=subprocess.DEVNULL, text=True)
+            out = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+            in_out = False
+            for line in out.splitlines():
+                if "Output:" in line:
+                    in_out = output in line
+                elif in_out:
+                    m = re.search(r"\d+x\d+@([\d.]+)\*", line)
+                    if m:
+                        return int(round(float(m.group(1))))
+        elif backend == "hyprctl":
+            mons = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"], stderr=subprocess.DEVNULL, text=True))
+            for mon in mons:
+                if mon.get("name") == output:
+                    return int(round(float(mon.get("refreshRate", 60))))
+        elif backend == "niri":
+            raw = subprocess.check_output(["niri", "msg", "outputs"], stderr=subprocess.DEVNULL, text=True)
+            in_out = False
+            for line in raw.splitlines():
+                if line.startswith("Output "):
+                    in_out = f"({output})" in line
+                elif in_out and "Current mode:" in line:
+                    m = re.search(r"@\s*([\d.]+)\s*Hz", line)
+                    if m:
+                        return int(round(float(m.group(1))))
+        elif backend == "wlr-randr":
+            raw = subprocess.check_output(["wlr-randr"], stderr=subprocess.DEVNULL, text=True)
+            in_out = False
+            for line in raw.splitlines():
+                if line and not line.startswith(" "):
+                    in_out = line.startswith(f"{output} ")
+                elif in_out and "current" in line:
+                    m = re.search(r"([\d.]+)\s*Hz", line)
+                    if m:
+                        return int(round(float(m.group(1))))
+        elif backend == "xrandr":
+            raw = subprocess.check_output(["xrandr", "--query"], stderr=subprocess.DEVNULL, text=True)
+            in_out = False
+            for line in raw.splitlines():
+                if not line.startswith(" "):
+                    in_out = line.startswith(f"{output} ")
+                elif in_out and "*" in line:
+                    m = re.search(r"([\d.]+)\*", line)
+                    if m:
+                        return int(round(float(m.group(1))))
     except Exception:
         pass
     return None
 
 
 def set_hz(cfg: dict, target_hz: int, verbose: bool = False) -> bool:
-    cur = get_current_hz(cfg["output"])
+    backend = _detect_display_backend()
+    out_name = cfg["output"]
+    w, h = str(cfg["width"]), str(cfg["height"])
+    cur = get_current_hz(out_name)
     if cur == target_hz:
         if verbose:
-            print(f"{cfg['output']} already at {target_hz} Hz")
+            print(f"{out_name} already at {target_hz} Hz ({backend})")
         return True
-    res = subprocess.run(
-        [
-            "cosmic-randr",
-            "mode",
-            cfg["output"],
-            str(cfg["width"]),
-            str(cfg["height"]),
-            "--refresh",
-            str(target_hz),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+
+    if backend == "cosmic-randr":
+        cmd = ["cosmic-randr", "mode", out_name, w, h, "--refresh", str(target_hz)]
+    elif backend == "kscreen-doctor":
+        cmd = ["kscreen-doctor", f"output.{out_name}.mode.{w}x{h}@{target_hz}"]
+    elif backend == "hyprctl":
+        cmd = ["hyprctl", "keyword", "monitor", f"{out_name},{w}x{h}@{target_hz},auto,1"]
+    elif backend == "niri":
+        cmd = ["niri", "msg", "output", out_name, "mode", f"{w}x{h}@{target_hz}"]
+    elif backend == "wlr-randr":
+        cmd = ["wlr-randr", "--output", out_name, "--mode", f"{w}x{h}@{target_hz}Hz"]
+    elif backend == "xrandr":
+        cmd = ["xrandr", "--output", out_name, "--mode", f"{w}x{h}", "--rate", str(target_hz)]
+    else:
+        if verbose:
+            print("No supported display backend found for refresh-rate switching.")
+        return False
+
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     if verbose:
-        print(f"Switched {cfg['output']} {cur} Hz -> {target_hz} Hz (rc={res.returncode})")
+        print(f"Switched {out_name} {cur} Hz -> {target_hz} Hz via {backend} (rc={res.returncode})")
     return res.returncode == 0
 
 

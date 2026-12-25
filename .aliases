@@ -360,3 +360,7 @@ alias clean-system='$HOME/.local/bin/cosmic-auto-clean'
 alias clean-preview='$HOME/.local/bin/cosmic-auto-clean --dry-run'
 alias runtime-audit='$HOME/.local/bin/runtime-audit'
 alias system-explain='$HOME/.local/bin/system-explain'
+
+# PipeWire Dual Audio Output (same audio to wired + Bluetooth simultaneously)
+alias audio-dual-on='pactl load-module module-combine-sink sink_name=dual_out sink_properties=device.description="Dual_Output_(Wired+BT)" >/dev/null && echo "Dual Output sink enabled — select Dual_Output_(Wired+BT) in Sound/pwvucontrol"'
+alias audio-dual-off='pactl unload-module module-combine-sink 2>/dev/null && echo "Dual Output sink removed" || echo "Dual Output sink was not active"'

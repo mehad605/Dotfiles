@@ -8,9 +8,9 @@ Personal restore guide and command cheat sheet. Everything here is GNU Stow-read
 
 ```bash
 git clone https://github.com/mehad605/Dotfiles ~/Dotfiles
-~/Dotfiles/bootstrap.sh            # Full restore (all apps + dotfiles + /etc/ power configs)
-# or:
-~/Dotfiles/bootstrap.sh --minimal  # Core setup only (skips Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+~/Dotfiles/bootstrap.sh             # Full restore (auto-detects COSMIC vs KDE/GNOME/Hyprland/Niri)
+~/Dotfiles/bootstrap.sh --universal # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
+~/Dotfiles/bootstrap.sh --minimal   # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
 ```
 
 To install/update just the curated apps later:
@@ -72,6 +72,7 @@ cd ~/Dotfiles && stow --restow -t ~ .
 - `integrated` / `hybrid` / `dedicated` / `gpu-status` — EnvyControl GPU mode switching & RTD3 status
 - `touchpad-auto` / `touchpad-off` / `touchpad-on` — Native COSMIC touchpad control (`DisabledOnExternalMouse` by default)
 - `asusctl battery limit 80` — Battery charge cap (already set to 80%)
+- `audio-dual-on` / `audio-dual-off` — PipeWire virtual Dual Output sink (send same audio to wired + Bluetooth at once)
 - `clean-system` / `clean-preview` — Run (or dry-run) the safe cache cleaner manually; runs automatically every week via `cosmic-clean-user.timer` + `paccache.timer` + `btrfs-dedup.timer` (AC-only)
 - `runtime-audit` — Interactive check for duplicate JDK/Node/Python/Rust/CLI versions (choose keep vs remove)
 - `system-explain` (`--full`) — Self-documenting live status & troubleshooting dump for you or any future AI (full docs in `SYSTEM_NOTES.md`)
