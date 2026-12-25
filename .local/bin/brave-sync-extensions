@@ -61,8 +61,16 @@ def main() -> int:
                 subprocess.run(["git", "clone", "--depth", "1", repo, str(target)], check=False)
 
             ext_path = (target / subdir) if subdir else target
-            if (ext_path / "manifest.json").exists():
-                load_paths.append(str(ext_path))
+            mf = ext_path / "manifest.json"
+            if mf.exists():
+                try:
+                    mdata = json.loads(mf.read_text(encoding="utf-8"))
+                    if mdata.get("manifest_version") in (2, 3) and mdata.get("version"):
+                        load_paths.append(str(ext_path))
+                    else:
+                        print(f"  [warn] skipping {name}: not a valid Chromium extension manifest", file=sys.stderr)
+                except Exception as exc:
+                    print(f"  [warn] skipping {name}: invalid manifest.json ({exc})", file=sys.stderr)
             else:
                 print(f"  [warn] manifest.json not found in {ext_path}", file=sys.stderr)
 

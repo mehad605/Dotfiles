@@ -40,7 +40,7 @@ cd ~/my-rig && stow --restow -t ~ .
   - `i2c-dev.conf` (HDMI DDC monitor brightness)
   - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
   - `brave/policies/managed/debloat-performance.json` & `extensions.json` (disables Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, and silently installs 14 curated Web Store extensions)
-  - `brave-apply-config` & `brave-sync-extensions` (auto-detects Intel/AMD VA-API video decode flags, clones your 5 GitHub extensions, applies sanitized UI/GTK-theme/vertical-tabs/adblock defaults from `brave-profile-defaults.json`, and includes sanitized JSON presets in `.config/brave-extension-configs/`)
+  - `brave-apply-config` & `brave-sync-extensions` (auto-detects Intel/AMD VA-API video decode flags, clones your 4 GitHub extensions, applies sanitized UI/GTK-theme/vertical-tabs/adblock defaults from `brave-profile-defaults.json`, and includes sanitized JSON presets in `.config/brave-extension-configs/`)
 - **Wallpapers:** Automatically clones `aesthetic-wallpapers` into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if missing
 - **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `cosmic-clean-user.timer` (user), `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool` (user), `awww-daemon`
 
@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy 
 
 What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave policies & configs as Linux):
 - **Curated Apps (`winget`):** Windows Terminal, PowerShell 7, Git, `gh`, `fzf`, `rg`, `zoxide`, `bat`, `eza`, `uv`, Node LTS, Go, Rust, JDK 21, ADB, `scrcpy`, Brave, Zen, Obsidian, KeePassXC, Anki, VLC, `yt-dlp`, qBittorrent, LocalSend, KDE Connect, ProtonVPN, VS Code (+ Android Studio, LibreOffice, OBS unless `-Minimal`).
-- **Brave Browser (Single Source of Truth):** Applies `debloat-performance.json` & `extensions.json` to `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave`, clones your 5 personal GitHub extensions, and merges sanitized UI/adblock defaults (`brave-profile-defaults.json`).
+- **Brave Browser (Single Source of Truth):** Applies `debloat-performance.json` & `extensions.json` to `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave`, clones your 4 personal GitHub extensions, and merges sanitized UI/adblock defaults (`brave-profile-defaults.json`).
 - **Power & Battery:** Disables CPU Turbo Boost on battery (`powercfg PERFBOOSTMODE=0` on DC, enabled on AC).
 - **Runtime Sharing:** Copies `.gradle/gradle.properties` (no duplicate JDK downloads) and sets `UV_PYTHON_PREFERENCE=system`.
 - **Live Autocomplete Shell (`windows/profile.ps1`):** `PSReadLine` `ListView` live history dropdown as you type + `Ctrl+↑/↓` history stepping + `zoxide`.

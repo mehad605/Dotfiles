@@ -1,6 +1,5 @@
 {
   "extensions": [
-    { "name": "Auto_Filler", "repo": "https://github.com/mehad605/Auto_Filler.git", "subdir": "" },
     { "name": "Collective_Send", "repo": "https://github.com/mehad605/Collective_Send.git", "subdir": "" },
     { "name": "RedditReplacer", "repo": "https://github.com/mehad605/RedditReplacer.git", "subdir": "" },
     { "name": "Site_Blocker", "repo": "https://github.com/mehad605/Site_Blocker.git", "subdir": "" },

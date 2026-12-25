@@ -140,8 +140,14 @@ if ((Test-Path $LocalExtCfg) -and (Get-Command git -ErrorAction SilentlyContinue
             git clone --depth 1 $entry.repo $target 2>$null | Out-Null
         }
         $extPath = if ($entry.subdir) { Join-Path $target $entry.subdir } else { $target }
-        if (Test-Path (Join-Path $extPath "manifest.json")) {
-            $LoadedPaths += $extPath
+        $mfPath = Join-Path $extPath "manifest.json"
+        if (Test-Path $mfPath) {
+            try {
+                $mdata = Get-Content $mfPath -Raw | ConvertFrom-Json
+                if (($mdata.manifest_version -in 2, 3) -and $mdata.version) {
+                    $LoadedPaths += $extPath
+                }
+            } catch {}
         }
     }
 
