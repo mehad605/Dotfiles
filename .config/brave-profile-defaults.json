@@ -32,7 +32,16 @@
       "show_on_all_tabs": true
     },
     "browser": {
-      "custom_chrome_frame": true
+      "custom_chrome_frame": true,
+      "theme": {
+        "color_scheme2": 2
+      }
+    },
+    "extensions": {
+      "theme": {
+        "id": "",
+        "system_theme": 1
+      }
     }
   },
   "local_state": {
@@ -66,6 +75,7 @@
   "remove_extensions": [
     "eimadpbcbfnmbkopoojfekhnkhdbieeh",
     "cagbhcegcmbdkbflpdfileejdfphojcj",
-    "dpdcofblfbmmnikcbmmiakkclocadjab"
+    "dpdcofblfbmmnikcbmmiakkclocadjab",
+    "cmpdlhmnmjhihmcfnigoememnffkimlk"
   ]
 }
