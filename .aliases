@@ -378,3 +378,9 @@ alias rec-trim='$HOME/.local/bin/rec-trim'
 alias rec-shrink='$HOME/.local/bin/rec-shrink'
 alias rec-open='$HOME/.local/bin/rec-open'
 alias rec-list='$HOME/.local/bin/rec-open --list'
+
+# my-rig Management (1-word shortcuts)
+alias rig-update='$HOME/my-rig/bootstrap.sh'
+alias rig-check='$HOME/my-rig/bootstrap.sh --check'
+alias rig-sync='stow --dir="$HOME/my-rig" --restow -t "$HOME" .'
+alias rig-gaming='$HOME/my-rig/install-gaming.sh'

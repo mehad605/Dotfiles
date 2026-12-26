@@ -28,62 +28,66 @@ Your single source of truth for **everything** installed, tuned, and automated o
 | **Check GPU mode / switch Hybrid / Integrated** | `gpu-status` · `hybrid` · `integrated` · `dedicated` |
 | **Toggle Gaming FPS HUD (MangoHud)** | **`RightShift + F12`** |
 | **Free disk space safely / check duplicates** | `clean-preview` · `clean-system` · `runtime-audit` |
+| **Update / check / re-link `my-rig`** | `rig-update` · `rig-check` · `rig-sync` · `rig-gaming` |
 | **Dump full live system state for troubleshooting** | `system-explain --full` |
 
 ---
 
-## 1. Fresh Machine Restore (One Command)
+## 1. Fresh Machine Restore (Literally One Line)
 
-### Linux (CachyOS + COSMIC or Universal Linux)
+### Linux (CachyOS + COSMIC, or any Linux)
 ```bash
-git clone https://github.com/mehad605/my-rig ~/my-rig
-~/my-rig/bootstrap.sh               # Full restore (live TrueColor TUI; auto-resumes if interrupted; drift check on re-run)
-~/my-rig/bootstrap.sh --universal   # Any distro / any DE or WM (skips COSMIC-only configs, keeps all universal tweaks)
-~/my-rig/bootstrap.sh --minimal     # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
-~/my-rig/bootstrap.sh --gaming      # Include Gamer Setup without prompting (or --no-gaming to skip)
-~/my-rig/bootstrap.sh --check       # Read-only audit: shows missing apps or modified configs
-~/my-rig/bootstrap.sh --demo        # Safely preview the live TUI dashboard (makes zero changes)
-~/my-rig/bootstrap.sh --no-tui      # Plain scrolling terminal output instead of TUI
-~/my-rig/bootstrap.sh --reset-state # Clear saved resume checkpoint and run from step 1
+git clone https://github.com/mehad605/my-rig ~/my-rig && ~/my-rig/bootstrap.sh
 ```
+That single line handles everything: live progress TUI, fastest mirrors, apps, Stow configs, `/etc/` tweaks, Brave, OBS, wallpapers, and asks once if you want the Gaming setup. If interrupted, just run `rig-update` to resume right where it left off.
 
-Other handy restore commands:
-```bash
-~/my-rig/install-apps.sh            # Install/update only the curated software list (uses fastest mirrors + 10 parallel downloads)
-cd ~/my-rig && stow --restow -t ~ . # Re-link home dotfiles only (no package install or /etc/ changes)
-```
+<details>
+<summary>Optional Linux flags & 1-word maintenance aliases (click to expand)</summary>
 
-#### What `bootstrap.sh` Restores Automatically
-- **Core, Desktop, Dev & Recording Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `kitty`, `rofi`, `cliphist`, `wl-clipboard`, `wl-clip-persist`, `ydotool`, `gtk-layer-shell`, `flameshot`, `qpwgraph`, `pwvucontrol`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `bat`, `fzf`, `ripgrep`, `zoxide`, `jq`, `imagemagick`, `rate-mirrors`, `profile-sync-daemon`, `micro`, `asusctl`, `envycontrol`, `brave-bin`, `zen-browser-bin`, `obs-studio-browser`, `obs-vkcapture`, `obs-pipewire-audio-capture`, `gpu-screen-recorder`, `android-tools`, `scrcpy`, and more.
-- **Parallel Asset Downloads:** Clones `MoreWaita` icons, downloads `realesrgan-ncnn-vulkan`, clones static-only `aesthetic-wallpapers` (skipping GIFs via blobless sparse-checkout) into `Pictures/Wallpapers/aesthetic-wallpapers`, and clones your 4 GitHub Brave extensions — all concurrently.
-- **System `/etc/` Optimizations (`system/etc/`):**
-  - `powertop.service` + `99-disable-mouse-autosuspend.rules` (PCI/USB power saving while keeping all USB HID mice lag-free)
-  - `intel-turbo.conf` (`wheel`-writable `no_turbo` — zero sudo needed) & `99-powercap.rules` (non-root Intel RAPL power readings)
-  - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0 W idle sleep + proper suspend/resume)
-  - `i2c-dev.conf` (HDMI DDC external monitor brightness) & `asusd.ron` (80% battery charge cap + `LowPower` on battery / `Performance` on AC)
-  - `brave/policies/managed/debloat-performance.json` & `extensions.json` (kills Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, auto-installs 14 curated Web Store extensions)
-- **App Auto-Configuration:** Runs `brave-apply-config` (hardware VA-API video decode, GTK dark theme, vertical tabs, 9 Shields adblock lists, 4 GitHub extensions) and `obs-setup-apply` (`Studio_HQ_Small` + `Studio_Easy`).
-- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `cosmic-clean-user.timer`, `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool`, `psd`, `awww-daemon`.
+| Command | What it does |
+|---|---|
+| `rig-update` | Re-run bootstrap (checks for uninstalled apps or changed configs only) |
+| `rig-check` | Read-only drift audit (shows what changed without touching anything) |
+| `rig-sync` | Re-link home dotfiles only (`stow --restow`) |
+| `rig-gaming` | Install/configure the optional Gaming stack anytime |
+| `~/my-rig/bootstrap.sh --universal` | Any Linux distro / any DE or WM (skips COSMIC-only files) |
+| `~/my-rig/bootstrap.sh --minimal` | Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS) |
+| `~/my-rig/bootstrap.sh --gaming` | Include Gamer Setup without prompting (`--no-gaming` to skip) |
+| `~/my-rig/bootstrap.sh --demo` | Preview the live TUI dashboard safely (no changes) |
+| `~/my-rig/bootstrap.sh --no-tui` | Plain scrolling text output instead of TUI |
+| `~/my-rig/bootstrap.sh --reset-state` | Clear saved resume checkpoint and start from step 1 |
 
-#### One-Time Manual Steps After a Fresh Linux Install
-1. **Mark your Home Wi-Fi (when at home):** Run `add-wifi` (for 60 Hz) and/or `add-wifi-cpu` (for Turbo OFF) once while connected.
-2. **Verify Hybrid GPU mode:** Run `gpu-status`; if not in hybrid RTD3 yet, run `hybrid` and reboot once.
-3. **Optional Brave Extension Presets:** Import any local-only presets you want from `~/.config/brave-extension-configs/` (or sign into Brave Sync).
+</details>
+
+<details>
+<summary>What Linux restore sets up automatically (click to expand)</summary>
+
+- **Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `kitty`, `rofi`, `cliphist`, `wl-clipboard`, `wl-clip-persist`, `ydotool`, `gtk-layer-shell`, `flameshot`, `qpwgraph`, `pwvucontrol`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `bat`, `fzf`, `ripgrep`, `zoxide`, `jq`, `imagemagick`, `rate-mirrors`, `profile-sync-daemon`, `micro`, `asusctl`, `envycontrol`, `brave-bin`, `zen-browser-bin`, `obs-studio-browser`, `obs-vkcapture`, `obs-pipewire-audio-capture`, `gpu-screen-recorder`, `android-tools`, `scrcpy`, and more.
+- **Parallel Asset Downloads:** `MoreWaita` icons, `realesrgan-ncnn-vulkan`, static-only `aesthetic-wallpapers` (GIFs skipped), and your 4 GitHub Brave extensions.
+- **System `/etc/` Tweaks (`system/etc/`):** `powertop` + USB mouse autosuspend exemption, non-sudo Intel Turbo (`intel-turbo.conf`), RAPL power stats, Hybrid NVIDIA RTD3 ~0 W sleep, HDMI DDC brightness, ASUS 80% charge cap + `LowPower`/`Performance`, Brave debloat/Energy Saver/14 Web Store extensions policies.
+- **App Auto-Config:** `brave-apply-config` (VA-API, GTK dark, vertical tabs, Shields lists, 4 GitHub extensions) and `obs-setup` (`Studio_HQ_Small` + `Studio_Easy`).
+- **Services:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `cosmic-clean-user.timer`, `wl-clip-persist`, `cliphist-*`, `ydotool`, `psd`, `awww-daemon`.
+
+</details>
+
+**After a fresh Linux install (only 2 things left for you):**
+1. When connected to your **home Wi-Fi**, run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once.
+2. Check `gpu-status` — if not in Hybrid RTD3 yet, run `hybrid` and reboot once.
 
 ---
 
-### Windows 10/11 Restore (One Command in Elevated PowerShell)
+### Windows 10/11 (Literally One Line in Admin PowerShell)
 ```powershell
-git clone https://github.com/mehad605/my-rig $HOME\my-rig
-cd $HOME\my-rig
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (resumable + drift check + TUI)
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Gaming          # Include Steam, Heroic, Ludusavi
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Demo            # Preview the live TUI safely
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Disable telemetry, Ad ID & UWP bloat
+git clone https://github.com/mehad605/my-rig $HOME\my-rig; powershell -EP Bypass -File $HOME\my-rig\windows\bootstrap.ps1
 ```
-Shares the exact same Brave policies/extensions/defaults as Linux, configures fast `winget` (`wininet`), disables CPU Turbo on battery, enforces shared Gradle/Python runtimes, installs `PSReadLine` live history autocomplete (`windows/profile.ps1`), weekly AC-only auto-cleaning (`clean-preview`/`clean-system`), privacy auditing (`privacy-audit`/`privacy-harden`), runtime dedup (`runtime-audit`), and static-only `aesthetic-wallpapers`.
+Sets up your curated `winget` apps (fast `wininet`), identical Brave policies/extensions/defaults, CPU Turbo OFF on battery, shared Gradle/Python runtimes, live PowerShell autocomplete (`windows/profile.ps1`), weekly AC-only cleaner, privacy audit, runtime dedup, and static `aesthetic-wallpapers`.
+
+<details>
+<summary>Optional Windows flags (click to expand)</summary>
+
+Add any flag to the end of `bootstrap.ps1`: `-Minimal` · `-Gaming` · `-Check` · `-Demo` · `-HardenPrivacy`
+
+</details>
 
 ---
 
