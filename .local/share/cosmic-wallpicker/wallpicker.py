@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -40,6 +41,7 @@ from PyQt6.QtGui import (
     QFont,
     QFontMetrics,
     QGuiApplication,
+    QIcon,
     QImage,
     QKeyEvent,
     QLinearGradient,
@@ -52,11 +54,19 @@ from PyQt6.QtGui import (
     QWheelEvent,
 )
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -480,6 +490,58 @@ class UpscaleSignals(QObject):
     finished = pyqtSignal(bool, str, str)  # ok, new_path_or_err, message
 
 
+_META_CACHE: Dict[str, Tuple[int, int, int, int]] = {}  # path -> (mtime_ns, w, h, size_bytes)
+
+
+def fmt_file_size(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.2f} MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n} B"
+
+
+def get_image_meta(path: str) -> Tuple[int, int, int]:
+    """Fast cached (width, height, size_bytes) using Pillow header-only read (zero pixel decode)."""
+    try:
+        st = os.stat(path)
+        cached = _META_CACHE.get(path)
+        if cached and cached[0] == st.st_mtime_ns:
+            return cached[1], cached[2], cached[3]
+        with Image.open(path) as im:
+            w, h = im.size
+        _META_CACHE[path] = (st.st_mtime_ns, w, h, st.st_size)
+        return w, h, st.st_size
+    except Exception:
+        try:
+            return 0, 0, os.path.getsize(path)
+        except OSError:
+            return 0, 0, 0
+
+
+def cached_thumb_path(path: str) -> Optional[Path]:
+    try:
+        st = os.stat(path)
+        key = hashlib.md5(f"{path}:{st.st_mtime_ns}:{THUMB_W}x{THUMB_H}".encode("utf-8")).hexdigest()
+        p = CACHE_DIR / f"{key}.jpg"
+        return p if p.exists() else None
+    except OSError:
+        return None
+
+
+def delete_wallpaper_file(path: str) -> bool:
+    """Safely delete a wallpaper file and its cached thumbnail."""
+    tp = cached_thumb_path(path)
+    try:
+        os.unlink(path)
+        _META_CACHE.pop(path, None)
+        if tp:
+            tp.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 class UpscaleTask(QRunnable):
     def __init__(self, src_path: str, signals: UpscaleSignals):
         super().__init__()
@@ -502,6 +564,15 @@ class UpscaleTask(QRunnable):
                 self.signals.finished.emit(False, "", f"Already crisp ({sw}×{sh}) — no upscaling needed")
                 return
 
+            # Pick optimal fast scale factor targeting crisp 4K (3840x2160)
+            # realesr-animevideov3 is ~7x faster on GTX 1650 than realesrgan-x4plus and uses ~7x less battery
+            if sw <= 960 and sh <= 540:
+                scale = "4"
+            elif sw <= 1280 and sh <= 720:
+                scale = "3"
+            else:
+                scale = "2"
+
             stem = src.stem
             if not stem.endswith("-4k"):
                 out_path = src.with_name(f"{stem}-4k.webp")
@@ -511,13 +582,16 @@ class UpscaleTask(QRunnable):
             fd, tmp_png = tempfile.mkstemp(suffix=".png", prefix="wallpicker_up_")
             os.close(fd)
 
+            t0 = time.monotonic()
             res = subprocess.run(
                 [
                     str(REALESRGAN_BIN),
                     "-i", str(src),
                     "-o", tmp_png,
-                    "-n", "realesrgan-x4plus",
-                    "-t", "256",
+                    "-n", "realesr-animevideov3",
+                    "-s", scale,
+                    "-t", "400",
+                    "-j", "2:2:2",
                     "-g", "1",
                     "-f", "png",
                 ],
@@ -525,23 +599,35 @@ class UpscaleTask(QRunnable):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
-                timeout=90,
+                timeout=60,
             )
-            if res.returncode != 0 or not os.path.exists(tmp_png):
+            if res.returncode != 0 or not os.path.exists(tmp_png) or os.path.getsize(tmp_png) < 1024:
                 self.signals.finished.emit(False, "", "Upscale failed")
                 return
 
             with Image.open(tmp_png) as im:
                 if im.mode not in ("RGB", "RGBA"):
                     im = im.convert("RGB")
-                # Cap to 4K (3840x2160) preserving aspect ratio so storage stays tiny
                 if im.width > 3840 or im.height > 2160:
                     im.thumbnail((3840, 2160), Image.Resampling.LANCZOS)
                 w, h = im.size
-                im.save(out_path, "WEBP", quality=88, method=4)
+                # method=1 is ~4x faster than method=4 with nearly identical crisp WebP size
+                im.save(out_path, "WEBP", quality=86, method=1)
 
-            kb = out_path.stat().st_size // 1024
-            self.signals.finished.emit(True, str(out_path), f"Saved 4K WebP ({w}×{h}, {kb} KB)")
+            # Verify new 4K WebP is valid before deleting the low-res original
+            if out_path.exists() and out_path.stat().st_size > 2048:
+                with Image.open(out_path) as chk:
+                    chk.verify()
+                if out_path.resolve() != src.resolve():
+                    delete_wallpaper_file(str(src))
+
+            dt = time.monotonic() - t0
+            sz_str = fmt_file_size(out_path.stat().st_size)
+            self.signals.finished.emit(
+                True,
+                str(out_path),
+                f"Upscaled to 4K ({w}×{h}, {sz_str}) in {dt:.1f}s · replaced original",
+            )
         except Exception as e:
             self.signals.finished.emit(False, "", f"Upscale error: {e}")
         finally:
@@ -562,6 +648,7 @@ class UpscaleTask(QRunnable):
             in_dir.mkdir()
             up_dir.mkdir()
 
+            t0 = time.monotonic()
             durations: List[int] = []
             with Image.open(src) as im:
                 n_frames = getattr(im, "n_frames", 1)
@@ -577,6 +664,8 @@ class UpscaleTask(QRunnable):
                     "-o", str(up_dir),
                     "-n", "realesr-animevideov3",
                     "-s", "2",
+                    "-t", "400",
+                    "-j", "2:2:2",
                     "-g", "1",
                     "-f", "png",
                 ],
@@ -584,6 +673,7 @@ class UpscaleTask(QRunnable):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
+                timeout=120,
             )
             if res.returncode != 0:
                 self.signals.finished.emit(False, "", "GIF upscale failed")
@@ -614,10 +704,17 @@ class UpscaleTask(QRunnable):
                 duration=durations[: len(frames)],
                 loop=0,
                 quality=82,
-                method=4,
+                method=1,
             )
-            kb = out_path.stat().st_size // 1024
-            self.signals.finished.emit(True, str(out_path), f"Saved HD animated WebP ({w}×{h}, {kb} KB)")
+            if out_path.exists() and out_path.stat().st_size > 2048 and out_path.resolve() != src.resolve():
+                delete_wallpaper_file(str(src))
+            dt = time.monotonic() - t0
+            sz_str = fmt_file_size(out_path.stat().st_size)
+            self.signals.finished.emit(
+                True,
+                str(out_path),
+                f"Upscaled GIF ({w}×{h}, {sz_str}) in {dt:.1f}s · replaced original",
+            )
         except Exception as e:
             self.signals.finished.emit(False, "", f"GIF upscale error: {e}")
         finally:
@@ -1176,6 +1273,604 @@ class RippleTransitionWindow(QWidget):
 
 
 # ---------------------------------------------------------------------------
+# Help Overlay (Triggered silently via 'H' — never advertised in main UI)
+# ---------------------------------------------------------------------------
+class HelpOverlay(QWidget):
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.hide()
+
+        outer = QVBoxLayout(self)
+        outer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        card = QFrame()
+        card.setFixedWidth(520)
+        card.setStyleSheet(
+            f"""
+            QFrame {{
+                background-color: {M3_HEX['surface']};
+                border: 1.5px solid {M3_HEX['primary']};
+                border-radius: 22px;
+            }}
+            QLabel {{
+                background: transparent;
+                border: none;
+            }}
+            """
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 20, 24, 20)
+        lay.setSpacing(10)
+
+        title = QLabel("Keyboard Shortcuts")
+        title.setStyleSheet(f"color: {M3_HEX['primary']}; font-size: 16px; font-weight: 700;")
+        lay.addWidget(title)
+
+        shortcuts = [
+            ("← / →  or  Wheel", "Navigate wallpapers"),
+            ("Tab  /  Shift+Tab", "Switch wallpaper folder"),
+            ("Enter  /  Click", "Apply wallpaper with ripple & theme sync"),
+            ("Ctrl + U", "Fast GPU Upscale to 4K WebP (replaces original)"),
+            ("Ctrl + R", "Jump to a random wallpaper"),
+            ("D", "Open Filter & Batch-Delete Manager"),
+            ("/  or  Type", "Search wallpapers (click bar or press / for H or D)"),
+            ("Esc", "Clear search or close"),
+        ]
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(8)
+        for row, (k, desc) in enumerate(shortcuts):
+            kl = QLabel(k)
+            kl.setStyleSheet(
+                f"color: {M3_HEX['on_surface']}; background-color: {M3_HEX['surface_high']}; "
+                f"border-radius: 7px; padding: 3px 9px; font-family: monospace; font-size: 11.5px; font-weight: 600;"
+            )
+            dl = QLabel(desc)
+            dl.setStyleSheet(f"color: {M3_HEX['on_surface_variant']}; font-size: 12px;")
+            grid.addWidget(kl, row, 0, Qt.AlignmentFlag.AlignLeft)
+            grid.addWidget(dl, row, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+
+        foot = QLabel("Click anywhere or press Esc to close")
+        foot.setStyleSheet(f"color: {M3_HEX['outline']}; font-size: 11px; margin-top: 6px;")
+        foot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(foot)
+
+        outer.addWidget(card)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 145))
+
+    def mousePressEvent(self, event) -> None:
+        self.hide()
+
+
+# ---------------------------------------------------------------------------
+# Filter & Batch-Delete Manager Dialog (Triggered via 'D')
+# ---------------------------------------------------------------------------
+class ConfirmDeleteDialog(QDialog):
+    def __init__(self, parent: QWidget, paths: List[str], total_bytes: int):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setModal(True)
+        self.setFixedWidth(440)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 12, 12, 12)
+
+        card = QFrame()
+        card.setStyleSheet(
+            f"""
+            QFrame {{
+                background-color: {M3_HEX['surface']};
+                border: 1.5px solid #f38ba8;
+                border-radius: 18px;
+            }}
+            QLabel {{ background: transparent; border: none; }}
+            """
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+
+        hdr = QLabel(f"Delete {len(paths)} wallpaper{'s' if len(paths) != 1 else ''}?")
+        hdr.setStyleSheet("color: #f38ba8; font-size: 15px; font-weight: 700;")
+        lay.addWidget(hdr)
+
+        sub = QLabel(f"This will permanently delete {fmt_file_size(total_bytes)} from disk:")
+        sub.setStyleSheet(f"color: {M3_HEX['on_surface']}; font-size: 12px;")
+        lay.addWidget(sub)
+
+        preview_names = [Path(p).name for p in paths[:6]]
+        if len(paths) > 6:
+            preview_names.append(f"… and {len(paths) - 6} more")
+        plist = QLabel("\n".join(f"  • {n}" for n in preview_names))
+        plist.setStyleSheet(f"color: {M3_HEX['on_surface_variant']}; font-size: 11.5px;")
+        lay.addWidget(plist)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(10)
+        btns.addStretch(1)
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_btn.setFixedHeight(34)
+        cancel_btn.setDefault(True)
+        cancel_btn.clicked.connect(self.reject)
+        cancel_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {M3_HEX['surface_high']};
+                color: {M3_HEX['on_surface']};
+                border: 1px solid {M3_HEX['outline']};
+                border-radius: 17px;
+                padding: 0 18px;
+                font-size: 12px;
+            }}
+            QPushButton:hover {{ border-color: {M3_HEX['primary']}; }}
+            """
+        )
+        btns.addWidget(cancel_btn)
+
+        del_btn = QPushButton("Delete Permanently")
+        del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        del_btn.setFixedHeight(34)
+        del_btn.clicked.connect(self.accept)
+        del_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #f38ba8;
+                color: #11111b;
+                border: none;
+                border-radius: 17px;
+                padding: 0 18px;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover { background-color: #ff9eb8; }
+            """
+        )
+        btns.addWidget(del_btn)
+        lay.addLayout(btns)
+        root.addWidget(card)
+
+
+class _MetaScanSignals(QObject):
+    finished = pyqtSignal(list)
+
+
+class _MetaScanTask(QRunnable):
+    def __init__(self, items: List[dict], signals: _MetaScanSignals, stop_ev: threading.Event):
+        super().__init__()
+        self.items = items
+        self.signals = signals
+        self.stop_ev = stop_ev
+
+    def run(self) -> None:
+        enriched = []
+        for it in self.items:
+            if self.stop_ev.is_set():
+                return
+            w, h, sz = get_image_meta(it["path"])
+            enriched.append({**it, "w": w, "h": h, "size": sz})
+        if not self.stop_ev.is_set():
+            try:
+                self.signals.finished.emit(enriched)
+            except RuntimeError:
+                pass
+
+
+class WallpaperManagerDialog(QDialog):
+    """Filter wallpapers by folder, file size, width, height, or type & batch-delete with Ctrl/Shift multi-select."""
+
+    deletedAny = pyqtSignal()
+
+    def __init__(self, parent: QWidget, all_items: List[dict], categories: List[str]):
+        super().__init__(parent)
+        self.setWindowTitle("Filter & Manage Wallpapers")
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setModal(True)
+
+        self.all_enriched: List[dict] = []
+        self.visible_rows: List[dict] = []
+        self.categories = categories
+        self._stop_ev = threading.Event()
+        self._scan_signals = _MetaScanSignals()
+        self._scan_signals.finished.connect(self._on_meta_ready)
+        self._did_delete = False
+
+        pw = parent.width() if parent else 1200
+        ph = parent.height() if parent else 680
+        self.resize(min(1060, max(820, int(pw * 0.86))), min(640, max(500, int(ph * 0.90))))
+
+        self._build_ui()
+        QThreadPool.globalInstance().start(_MetaScanTask(list(all_items), self._scan_signals, self._stop_ev))
+
+    def closeEvent(self, event) -> None:
+        self._stop_ev.set()
+        if self._did_delete:
+            self.deletedAny.emit()
+        super().closeEvent(event)
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+
+        card = QFrame()
+        card.setStyleSheet(
+            f"""
+            QFrame {{
+                background-color: {M3_HEX['surface']};
+                border: 1.5px solid {M3_HEX['primary']};
+                border-radius: 22px;
+            }}
+            QLabel {{ background: transparent; border: none; color: {M3_HEX['on_surface']}; }}
+            QLineEdit, QComboBox {{
+                background-color: {M3_HEX['surface_high']};
+                color: {M3_HEX['on_surface']};
+                border: 1px solid {M3_HEX['outline']};
+                border-radius: 10px;
+                padding: 4px 8px;
+                font-size: 12px;
+                min-height: 24px;
+            }}
+            QLineEdit:focus, QComboBox:focus {{ border-color: {M3_HEX['primary']}; }}
+            QComboBox QAbstractItemView {{
+                background-color: {M3_HEX['surface_container']};
+                color: {M3_HEX['on_surface']};
+                selection-background-color: {M3_HEX['surface_high']};
+            }}
+            """
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        # Header
+        hdr_row = QHBoxLayout()
+        title = QLabel("Filter & Cleanup Manager")
+        title.setStyleSheet(f"color: {M3_HEX['primary']}; font-size: 15px; font-weight: 700;")
+        hdr_row.addWidget(title)
+        hdr_row.addStretch(1)
+
+        reset_btn = QPushButton("Reset Filters")
+        reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_btn.clicked.connect(self._reset_filters)
+        self._style_btn(reset_btn)
+        hdr_row.addWidget(reset_btn)
+
+        close_btn = QPushButton("✕")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setFixedSize(32, 32)
+        close_btn.clicked.connect(self.close)
+        close_btn.setStyleSheet(
+            f"QPushButton {{ background: {M3_HEX['surface_high']}; color: {M3_HEX['on_surface']}; "
+            f"border: none; border-radius: 16px; font-weight: bold; }}"
+            f"QPushButton:hover {{ background: #f38ba8; color: #11111b; }}"
+        )
+        hdr_row.addWidget(close_btn)
+        lay.addLayout(hdr_row)
+
+        # Filter Grid (every field optional — leave blank for Any)
+        fg = QGridLayout()
+        fg.setHorizontalSpacing(8)
+        fg.setVerticalSpacing(6)
+
+        self.folder_cb = QComboBox()
+        self.folder_cb.addItem("All Folders")
+        for c in self.categories:
+            self.folder_cb.addItem(c)
+        self.folder_cb.currentIndexChanged.connect(self._apply_filters)
+
+        self.type_cb = QComboBox()
+        self.type_cb.addItems(["All Types", "Static Only", "GIF Only"])
+        self.type_cb.currentIndexChanged.connect(self._apply_filters)
+
+        self.sort_cb = QComboBox()
+        self.sort_cb.addItems([
+            "Size: Largest first",
+            "Size: Smallest first",
+            "Resolution: Lowest first",
+            "Resolution: Highest first",
+            "Name A–Z",
+        ])
+        self.sort_cb.currentIndexChanged.connect(self._apply_filters)
+
+        self.min_mb = QLineEdit(); self.min_mb.setPlaceholderText("Min MB")
+        self.max_mb = QLineEdit(); self.max_mb.setPlaceholderText("Max MB")
+        self.min_w = QLineEdit(); self.min_w.setPlaceholderText("Min W px")
+        self.max_w = QLineEdit(); self.max_w.setPlaceholderText("Max W px")
+        self.min_h = QLineEdit(); self.min_h.setPlaceholderText("Min H px")
+        self.max_h = QLineEdit(); self.max_h.setPlaceholderText("Max H px")
+
+        for le in (self.min_mb, self.max_mb, self.min_w, self.max_w, self.min_h, self.max_h):
+            le.setFixedWidth(92)
+            le.textChanged.connect(self._apply_filters)
+
+        fg.addWidget(QLabel("Folder"), 0, 0)
+        fg.addWidget(self.folder_cb, 0, 1, 1, 2)
+        fg.addWidget(QLabel("Type"), 0, 3)
+        fg.addWidget(self.type_cb, 0, 4)
+        fg.addWidget(QLabel("Sort"), 0, 5)
+        fg.addWidget(self.sort_cb, 0, 6, 1, 2)
+
+        fg.addWidget(QLabel("Size (MB)"), 1, 0)
+        fg.addWidget(self.min_mb, 1, 1)
+        fg.addWidget(self.max_mb, 1, 2)
+        fg.addWidget(QLabel("Width"), 1, 3)
+        fg.addWidget(self.min_w, 1, 4)
+        fg.addWidget(self.max_w, 1, 5)
+        fg.addWidget(QLabel("Height"), 1, 6)
+        fg.addWidget(self.min_h, 1, 7)
+        fg.addWidget(self.max_h, 1, 8)
+        lay.addLayout(fg)
+
+        # Multi-select Table (Ctrl+Click, Shift+Click, Ctrl+A just like a file browser)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Wallpaper", "Folder", "Resolution", "Size"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.setIconSize(QSize(56, 36))
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self._update_sel_summary)
+        self.table.installEventFilter(self)
+        self.table.setStyleSheet(
+            f"""
+            QTableWidget {{
+                background-color: {M3_HEX['surface_container']};
+                color: {M3_HEX['on_surface']};
+                border: 1px solid {M3_HEX['outline']};
+                border-radius: 14px;
+                outline: none;
+                font-size: 12px;
+            }}
+            QHeaderView::section {{
+                background-color: {M3_HEX['surface_high']};
+                color: {M3_HEX['on_surface_variant']};
+                border: none;
+                padding: 6px 10px;
+                font-size: 11px;
+                font-weight: 700;
+            }}
+            QTableWidget::item {{ padding: 4px 8px; }}
+            QTableWidget::item:selected {{
+                background-color: {M3_HEX['primary']};
+                color: {M3_HEX['on_primary']};
+            }}
+            """
+        )
+        lay.addWidget(self.table, stretch=1)
+
+        # Footer Bar
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+
+        self.status_lbl = QLabel("Scanning wallpaper sizes & resolutions…")
+        self.status_lbl.setStyleSheet(f"color: {M3_HEX['on_surface_variant']}; font-size: 12px;")
+        foot.addWidget(self.status_lbl, stretch=1)
+
+        sel_all_btn = QPushButton("Select All (Ctrl+A)")
+        sel_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sel_all_btn.clicked.connect(self.table.selectAll)
+        self._style_btn(sel_all_btn)
+        foot.addWidget(sel_all_btn)
+
+        self.del_btn = QPushButton("Delete Selected (D)")
+        self.del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_btn.setEnabled(False)
+        self.del_btn.clicked.connect(self._confirm_and_delete)
+        self.del_btn.setFixedHeight(34)
+        self.del_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #f38ba8;
+                color: #11111b;
+                border: none;
+                border-radius: 17px;
+                padding: 0 18px;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:disabled {
+                background-color: #45475a;
+                color: #7f849c;
+            }
+            QPushButton:hover:!disabled { background-color: #ff9eb8; }
+            """
+        )
+        foot.addWidget(self.del_btn)
+        lay.addLayout(foot)
+
+        root.addWidget(card)
+
+    def _style_btn(self, btn: QPushButton) -> None:
+        btn.setFixedHeight(32)
+        btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {M3_HEX['surface_high']};
+                color: {M3_HEX['on_surface']};
+                border: 1px solid {M3_HEX['outline']};
+                border-radius: 16px;
+                padding: 0 14px;
+                font-size: 11.5px;
+            }}
+            QPushButton:hover {{ border-color: {M3_HEX['primary']}; }}
+            """
+        )
+
+    def _on_meta_ready(self, enriched: List[dict]) -> None:
+        self.all_enriched = enriched
+        self._apply_filters()
+
+    def _reset_filters(self) -> None:
+        self.folder_cb.setCurrentIndex(0)
+        self.type_cb.setCurrentIndex(0)
+        for le in (self.min_mb, self.max_mb, self.min_w, self.max_w, self.min_h, self.max_h):
+            le.clear()
+        self._apply_filters()
+
+    @staticmethod
+    def _parse_float(le: QLineEdit) -> Optional[float]:
+        s = le.text().strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _parse_int(le: QLineEdit) -> Optional[int]:
+        s = le.text().strip()
+        if not s:
+            return None
+        try:
+            return int(s)
+        except ValueError:
+            return None
+
+    def _apply_filters(self) -> None:
+        if not self.all_enriched:
+            return
+        folder = self.folder_cb.currentText()
+        ftype = self.type_cb.currentText()
+        min_b = self._parse_float(self.min_mb)
+        max_b = self._parse_float(self.max_mb)
+        min_w = self._parse_int(self.min_w)
+        max_w = self._parse_int(self.max_w)
+        min_h = self._parse_int(self.min_h)
+        max_h = self._parse_int(self.max_h)
+
+        rows = []
+        for it in self.all_enriched:
+            if folder != "All Folders" and it["cat"] != folder:
+                continue
+            is_gif = it["path"].lower().endswith(".gif")
+            if ftype == "Static Only" and is_gif:
+                continue
+            if ftype == "GIF Only" and not is_gif:
+                continue
+            if min_b is not None and it["size"] < min_b * 1024 * 1024:
+                continue
+            if max_b is not None and it["size"] > max_b * 1024 * 1024:
+                continue
+            if min_w is not None and it["w"] < min_w:
+                continue
+            if max_w is not None and it["w"] > max_w:
+                continue
+            if min_h is not None and it["h"] < min_h:
+                continue
+            if max_h is not None and it["h"] > max_h:
+                continue
+            rows.append(it)
+
+        sidx = self.sort_cb.currentIndex()
+        if sidx == 0:
+            rows.sort(key=lambda x: x["size"], reverse=True)
+        elif sidx == 1:
+            rows.sort(key=lambda x: x["size"])
+        elif sidx == 2:
+            rows.sort(key=lambda x: x["w"] * x["h"])
+        elif sidx == 3:
+            rows.sort(key=lambda x: x["w"] * x["h"], reverse=True)
+        else:
+            rows.sort(key=lambda x: x["name"].lower())
+
+        self.visible_rows = rows
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(rows))
+        for r, it in enumerate(rows):
+            name_item = QTableWidgetItem(it["name"])
+            tp = cached_thumb_path(it["path"])
+            if tp:
+                name_item.setIcon(QIcon(str(tp)))
+            self.table.setItem(r, 0, name_item)
+            self.table.setItem(r, 1, QTableWidgetItem(it["cat"]))
+            res_txt = f"{it['w']}×{it['h']}" if it["w"] and it["h"] else "—"
+            self.table.setItem(r, 2, QTableWidgetItem(res_txt))
+            self.table.setItem(r, 3, QTableWidgetItem(fmt_file_size(it["size"])))
+        self.table.blockSignals(False)
+        self._update_sel_summary()
+
+    def _selected_items(self) -> List[dict]:
+        idxs = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
+        return [self.visible_rows[r] for r in idxs if 0 <= r < len(self.visible_rows)]
+
+    def _update_sel_summary(self) -> None:
+        sel = self._selected_items()
+        tot_vis = sum(x["size"] for x in self.visible_rows)
+        if sel:
+            sel_sz = sum(x["size"] for x in sel)
+            self.status_lbl.setText(
+                f"Showing {len(self.visible_rows)} / {len(self.all_enriched)} ({fmt_file_size(tot_vis)})"
+                f"   ·   Selected: {len(sel)} ({fmt_file_size(sel_sz)})"
+            )
+            self.del_btn.setEnabled(True)
+        else:
+            self.status_lbl.setText(
+                f"Showing {len(self.visible_rows)} / {len(self.all_enriched)} ({fmt_file_size(tot_vis)})"
+                f"   ·   Ctrl/Shift+Click to select, press D to delete"
+            )
+            self.del_btn.setEnabled(False)
+
+    def _confirm_and_delete(self) -> None:
+        sel = self._selected_items()
+        if not sel:
+            return
+        paths = [x["path"] for x in sel]
+        total_bytes = sum(x["size"] for x in sel)
+        dlg = ConfirmDeleteDialog(self, paths, total_bytes)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            deleted_set = set()
+            for p in paths:
+                if delete_wallpaper_file(p):
+                    deleted_set.add(p)
+            if deleted_set:
+                self._did_delete = True
+                self.all_enriched = [x for x in self.all_enriched if x["path"] not in deleted_set]
+                self._apply_filters()
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.table and event.type() == event.Type.KeyPress:
+            key = event.key()
+            mods = event.modifiers()
+            no_mods = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier))
+            if no_mods and key in (Qt.Key.Key_D, Qt.Key.Key_Delete):
+                self._confirm_and_delete()
+                return True
+            if key == Qt.Key.Key_Escape:
+                self.close()
+                return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        focused = self.focusWidget()
+        in_input = isinstance(focused, QLineEdit)
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self.close()
+        elif not in_input and (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_A:
+            self.table.selectAll()
+        elif not in_input and key in (Qt.Key.Key_D, Qt.Key.Key_Delete):
+            self._confirm_and_delete()
+        else:
+            super().keyPressEvent(event)
+
+
+# ---------------------------------------------------------------------------
 # Main Material 3 Floating Overlay Window
 # ---------------------------------------------------------------------------
 class WallPickerWindow(QWidget):
@@ -1205,6 +1900,7 @@ class WallPickerWindow(QWidget):
 
         self._build_ui()
         self._apply_filter(select_path=get_current_cosmic_wallpaper())
+        self.carousel.setFocus()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -1216,6 +1912,7 @@ class WallPickerWindow(QWidget):
         top_bar.setSpacing(10)
 
         self.search_input = QLineEdit()
+        self.search_input.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.search_input.setPlaceholderText(f"Start typing to search {len(self.all_items)} wallpapers…")
         self.search_input.textChanged.connect(lambda: self._apply_filter())
         self.search_input.installEventFilter(self)
@@ -1270,6 +1967,7 @@ class WallPickerWindow(QWidget):
 
         # Close button
         close_btn = QPushButton("✕")
+        close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setFixedSize(40, 40)
         close_btn.clicked.connect(self.close)
@@ -1301,17 +1999,13 @@ class WallPickerWindow(QWidget):
         self.carousel.applyRequested.connect(self._apply_wallpaper)
         root.addWidget(self.carousel, stretch=1)
 
-        # Bottom Status / Action Bar
+        # Clean, Spacious Bottom Bar (essential info only — zero clutter)
         bottom_bar = QHBoxLayout()
         bottom_bar.setSpacing(12)
 
         self.info_label = QLabel("")
-        self.info_label.setStyleSheet("color: #a6adc8; font-size: 12px;")
+        self.info_label.setStyleSheet(f"color: {M3_HEX['on_surface_variant']}; font-size: 12.5px;")
         bottom_bar.addWidget(self.info_label, stretch=1)
-
-        hint_label = QLabel("Type to Search  •  ←/→ Navigate  •  Tab Folder  •  Enter Apply  •  Ctrl+U 4K  •  Esc Close")
-        hint_label.setStyleSheet("color: rgba(166, 173, 200, 170); font-size: 11px;")
-        bottom_bar.addWidget(hint_label)
 
         self.upscale_signals = UpscaleSignals()
         self.upscale_signals.finished.connect(self._on_upscale_finished)
@@ -1324,7 +2018,8 @@ class WallPickerWindow(QWidget):
         self.upscale_btn.setFixedHeight(38)
         bottom_bar.addWidget(self.upscale_btn)
 
-        self.apply_btn = QPushButton("Apply Wallpaper")
+        self.apply_btn = QPushButton("Apply")
+        self.apply_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.apply_btn.clicked.connect(self._apply_current)
         self.apply_btn.setFixedHeight(38)
@@ -1348,7 +2043,12 @@ class WallPickerWindow(QWidget):
         bottom_bar.addWidget(self.apply_btn)
         root.addLayout(bottom_bar)
 
+        # Silent Help Overlay (opened only via 'H', never mentioned in UI)
+        self.help_overlay = HelpOverlay(self)
+        self.help_overlay.setGeometry(self.rect())
+
     def _style_pill(self, btn: QPushButton, accent: bool = False) -> None:
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setFixedHeight(40)
         border = M3_HEX["primary"] if accent else M3_HEX["outline"]
         btn.setStyleSheet(
@@ -1425,17 +2125,46 @@ class WallPickerWindow(QWidget):
         if not filtered:
             self.info_label.setText("0 wallpapers")
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "help_overlay"):
+            self.help_overlay.setGeometry(self.rect())
+
     def _on_selection_changed(self, item: dict) -> None:
         idx = self.carousel.current_index + 1
         total = len(self.carousel.items)
-        res_str = ""
-        try:
-            with Image.open(item["path"]) as im:
-                w, h = im.size
-                res_str = f"  •  {w}×{h}"
-        except Exception:
-            pass
-        self.info_label.setText(f"{idx} / {total}{res_str}  •  {item['rel']}")
+        w, h, sz = get_image_meta(item["path"])
+        parts = [f"{idx} / {total}"]
+        if w and h:
+            parts.append(f"{w}×{h}")
+        if sz > 0:
+            parts.append(fmt_file_size(sz))
+        name = item["name"]
+        if len(name) > 46:
+            name = name[:45] + "…"
+        parts.append(name)
+        self.info_label.setText("   ·   ".join(parts))
+
+    def _open_manager(self) -> None:
+        dlg = WallpaperManagerDialog(self, self.all_items, self.categories)
+        dlg.deletedAny.connect(self._reload_after_delete)
+        dlg.exec()
+        self.carousel.setFocus()
+
+    def _reload_after_delete(self) -> None:
+        self.all_items, self.categories = scan_wallpapers(self.wall_dir)
+        if self.active_category != "All" and self.active_category not in self.categories:
+            self.active_category = "All"
+            self.cat_btn.setText("Folder: All")
+        self._apply_filter()
+
+    def _toggle_help(self) -> None:
+        if self.help_overlay.isVisible():
+            self.help_overlay.hide()
+        else:
+            self.help_overlay.setGeometry(self.rect())
+            self.help_overlay.raise_()
+            self.help_overlay.show()
 
     def _upscale_current(self) -> None:
         if self._upscaling or not self.carousel.items:
@@ -1522,6 +2251,7 @@ class WallPickerWindow(QWidget):
             if key == Qt.Key.Key_Escape:
                 if self.search_input.text():
                     self.search_input.clear()
+                    self.carousel.setFocus()
                 else:
                     self.close()
                 return True
@@ -1536,6 +2266,13 @@ class WallPickerWindow(QWidget):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         mods = event.modifiers()
+        no_mods = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier))
+
+        if self.help_overlay.isVisible():
+            if key in (Qt.Key.Key_Escape, Qt.Key.Key_H):
+                self.help_overlay.hide()
+            return
+
         if key == Qt.Key.Key_Escape:
             if self.search_input.text():
                 self.search_input.clear()
@@ -1555,6 +2292,12 @@ class WallPickerWindow(QWidget):
             self._pick_random()
         elif (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_U:
             self._upscale_current()
+        elif no_mods and not self.search_input.hasFocus() and key == Qt.Key.Key_H:
+            self._toggle_help()
+        elif no_mods and not self.search_input.hasFocus() and key == Qt.Key.Key_D:
+            self._open_manager()
+        elif no_mods and not self.search_input.hasFocus() and key == Qt.Key.Key_Slash:
+            self.search_input.setFocus()
         elif key == Qt.Key.Key_Backspace and not self.search_input.hasFocus():
             self.search_input.setFocus()
             self.search_input.backspace()
@@ -1562,7 +2305,7 @@ class WallPickerWindow(QWidget):
             not self.search_input.hasFocus()
             and event.text()
             and event.text().isprintable()
-            and not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier))
+            and no_mods
         ):
             # Type anywhere to search immediately
             self.search_input.setFocus()
