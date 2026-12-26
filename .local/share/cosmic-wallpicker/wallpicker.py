@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 from PyQt6.QtCore import (
     QEasingCurve,
     QObject,
@@ -331,11 +331,18 @@ def apply_cosmic_theme_from_wallpaper(image_path: str, scheme: str = "auto") -> 
 def is_animated_image(path: str) -> bool:
     low = path.lower()
     if low.endswith(".gif"):
-        return True
-    if low.endswith(".webp"):
         try:
             with Image.open(path) as im:
-                return getattr(im, "is_animated", False)
+                return getattr(im, "n_frames", 1) > 1
+        except Exception:
+            return True
+    if low.endswith(".webp"):
+        cached = _META_CACHE.get(path)
+        if cached:
+            return cached[4]
+        try:
+            with Image.open(path) as im:
+                return bool(getattr(im, "is_animated", False) and getattr(im, "n_frames", 1) > 1)
         except Exception:
             return False
     return False
@@ -487,10 +494,11 @@ class ThumbSignals(QObject):
 
 
 class UpscaleSignals(QObject):
+    progress = pyqtSignal(str)
     finished = pyqtSignal(bool, str, str)  # ok, new_path_or_err, message
 
 
-_META_CACHE: Dict[str, Tuple[int, int, int, int]] = {}  # path -> (mtime_ns, w, h, size_bytes)
+_META_CACHE: Dict[str, Tuple[int, int, int, int, bool]] = {}  # path -> (mtime_ns, w, h, size_bytes, is_anim)
 
 
 def fmt_file_size(n: int) -> str:
@@ -510,7 +518,8 @@ def get_image_meta(path: str) -> Tuple[int, int, int]:
             return cached[1], cached[2], cached[3]
         with Image.open(path) as im:
             w, h = im.size
-        _META_CACHE[path] = (st.st_mtime_ns, w, h, st.st_size)
+            is_anim = bool(getattr(im, "is_animated", False) and getattr(im, "n_frames", 1) > 1)
+        _META_CACHE[path] = (st.st_mtime_ns, w, h, st.st_size, is_anim)
         return w, h, st.st_size
     except Exception:
         try:
@@ -542,19 +551,326 @@ def delete_wallpaper_file(path: str) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------------
+# Hardware-Agnostic Adaptive Upscaling Engine
+# ---------------------------------------------------------------------------
+_VULKAN_GPU_CACHE: Optional[List[dict]] = None
+
+
+def _is_on_battery() -> bool:
+    """Return True if running on laptop battery power; False on AC or desktop."""
+    ps_root = Path("/sys/class/power_supply")
+    if not ps_root.exists():
+        return False
+    saw_battery = False
+    for dev in ps_root.iterdir():
+        try:
+            ptype = (dev / "type").read_text(encoding="utf-8").strip().lower()
+            if ptype == "mains":
+                if (dev / "online").read_text(encoding="utf-8").strip() == "1":
+                    return False
+            elif ptype == "battery":
+                saw_battery = True
+                if (dev / "status").read_text(encoding="utf-8").strip().lower() == "discharging":
+                    return True
+        except OSError:
+            continue
+    return False if not saw_battery else False
+
+
+def _short_gpu_name(name: str) -> str:
+    s = re.sub(r"\b(NVIDIA|GeForce|AMD|Radeon|Intel\(R\)|Corporation|Graphics|TM)\b", "", name, flags=re.IGNORECASE)
+    s = re.sub(r"\([^)]*\)", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:22] if s else name[:22]
+
+
+def _detect_vulkan_gpus() -> List[dict]:
+    """Enumerate hardware Vulkan GPUs in exact realesrgan-ncnn-vulkan `-g` order."""
+    global _VULKAN_GPU_CACHE
+    if _VULKAN_GPU_CACHE is not None:
+        return list(_VULKAN_GPU_CACHE)
+
+    gpus: List[dict] = []
+    if shutil.which("vulkaninfo"):
+        try:
+            out = subprocess.check_output(
+                ["vulkaninfo"], stderr=subprocess.DEVNULL, text=True, timeout=5
+            )
+            # Parse per-GPU blocks: GPU0:, GPU1:, ...
+            blocks = re.split(r"(?m)^GPU(\d+):\s*$", out)
+            for i in range(1, len(blocks) - 1, 2):
+                idx = int(blocks[i])
+                body = blocks[i + 1]
+                m_type = re.search(r"deviceType\s*=\s*PHYSICAL_DEVICE_TYPE_(\w+)", body)
+                m_name = re.search(r"deviceName\s*=\s*(.+)", body)
+                raw_type = m_type.group(1).upper() if m_type else "OTHER"
+                name = m_name.group(1).strip() if m_name else f"GPU {idx}"
+                lname = name.lower()
+                if raw_type == "CPU" or any(sw in lname for sw in ("llvmpipe", "lavapipe", "swiftshader", "software")):
+                    gtype = "cpu"
+                elif raw_type == "DISCRETE_GPU":
+                    gtype = "discrete"
+                elif raw_type == "INTEGRATED_GPU":
+                    gtype = "integrated"
+                else:
+                    gtype = "other"
+
+                # Extract largest DEVICE_LOCAL VRAM heap size
+                vram_gb = 0.0
+                heap_blocks = re.split(r"memoryHeaps\[\d+\]:", body)
+                for hb in heap_blocks[1:]:
+                    # Stop at next major section
+                    hb_cut = hb.split("memoryTypes:")[0]
+                    if "MEMORY_HEAP_DEVICE_LOCAL_BIT" in hb_cut:
+                        ms = re.search(r"size\s*=\s*(\d+)", hb_cut)
+                        if ms:
+                            gb = int(ms.group(1)) / (1024 ** 3)
+                            if gb > vram_gb:
+                                vram_gb = gb
+
+                gpus.append({
+                    "index": idx,
+                    "type": gtype,
+                    "name": name,
+                    "short_name": _short_gpu_name(name),
+                    "vram_gb": round(vram_gb, 2),
+                })
+        except Exception:
+            pass
+
+    # Fallback probe when vulkaninfo is not installed (let realesrgan auto-select `-g` = None)
+    if not gpus:
+        if shutil.which("nvidia-smi"):
+            try:
+                line = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                    stderr=subprocess.DEVNULL, text=True, timeout=3,
+                ).strip().splitlines()[0]
+                parts = [p.strip() for p in line.split(",")]
+                vram_gb = round(float(parts[1]) / 1024.0, 2) if len(parts) > 1 else 4.0
+                gpus.append({
+                    "index": None,
+                    "type": "discrete",
+                    "name": parts[0],
+                    "short_name": _short_gpu_name(parts[0]),
+                    "vram_gb": vram_gb,
+                })
+            except Exception:
+                pass
+        if not gpus:
+            # Check Linux DRM render nodes for non-NVIDIA AMD/Intel hardware GPUs
+            drm = Path("/sys/class/drm")
+            if drm.exists():
+                for card in sorted(drm.glob("card[0-9]")):
+                    vram_file = card / "device/mem_info_vram_total"
+                    if vram_file.exists():
+                        try:
+                            vram_gb = round(int(vram_file.read_text().strip()) / (1024 ** 3), 2)
+                            gpus.append({
+                                "index": None,
+                                "type": "discrete" if vram_gb >= 3.5 else "integrated",
+                                "name": f"GPU ({card.name})",
+                                "short_name": card.name.upper(),
+                                "vram_gb": vram_gb,
+                            })
+                        except OSError:
+                            pass
+
+    _VULKAN_GPU_CACHE = gpus
+    return list(gpus)
+
+
+def get_upscale_profile(
+    gpus: Optional[List[dict]] = None,
+    on_battery: Optional[bool] = None,
+    has_realesrgan: Optional[bool] = None,
+) -> dict:
+    """
+    Choose the optimal upscaling strategy automatically for the current hardware & power state:
+      - high_dgpu (dGPU >= 7.5 GB VRAM on AC): realesrgan-x4plus (max photo detail, auto tiles) for static;
+        realesr-animevideov3 (auto tiles, up to 240 unique frames) for animated GIF/WebP.
+      - mid_dgpu (dGPU < 7.5 GB VRAM, or high-end dGPU on battery): fast realesr-animevideov3 with smart
+        2x/3x/4x scale & balanced tiles (minimal battery draw, ~4s on GTX 1650).
+      - igpu (integrated GPU only): desktop-safe realesr-animevideov3 (-t 200, -j 1:1:1) for static and
+        short animations (<= 24 unique frames); fast CPU Lanczos+UnsharpMask for long GIFs.
+      - cpu_only (no Vulkan GPU / software llvmpipe / missing binary): fast CPU Lanczos + UnsharpMask.
+    """
+    if has_realesrgan is None:
+        has_realesrgan = REALESRGAN_BIN.exists()
+    if on_battery is None:
+        on_battery = _is_on_battery()
+    if gpus is None:
+        gpus = _detect_vulkan_gpus()
+
+    discrete = [g for g in gpus if g.get("type") == "discrete"]
+    integrated = [g for g in gpus if g.get("type") == "integrated"]
+    other_hw = [g for g in gpus if g.get("type") == "other"]
+    models_dir = REALESRGAN_BIN.parent / "models"
+    has_x4plus = (models_dir / "realesrgan-x4plus.bin").exists()
+
+    if has_realesrgan and discrete:
+        # Pick the discrete GPU with the most dedicated VRAM
+        best = max(discrete, key=lambda g: g.get("vram_gb", 0.0))
+        vram = float(best.get("vram_gb", 4.0))
+        igpu_fallback = integrated[0]["index"] if integrated else None
+
+        if vram >= 7.5 and not on_battery:
+            return {
+                "tier": "high_dgpu",
+                "backend": "vulkan",
+                "gpu_index": best["index"],
+                "fallback_gpu_index": igpu_fallback,
+                "gpu_label": best.get("short_name") or best.get("name", "dGPU"),
+                "vram_gb": vram,
+                "on_battery": False,
+                "static_model": "realesrgan-x4plus" if has_x4plus else "realesr-animevideov3",
+                "static_fixed_scale": "4" if has_x4plus else None,
+                "anim_model": "realesr-animevideov3",
+                "tile": "0",       # auto-size full VRAM tiles for max speed
+                "threads": "2:4:2",
+                "webp_quality": 90,
+                "webp_method": 2,
+                "anim_quality": 85,
+                "max_ai_frames": 240,
+            }
+
+        tile = "400" if vram >= 3.5 else "256"
+        return {
+            "tier": "mid_dgpu",
+            "backend": "vulkan",
+            "gpu_index": best["index"],
+            "fallback_gpu_index": igpu_fallback,
+            "gpu_label": best.get("short_name") or best.get("name", "dGPU"),
+            "vram_gb": vram,
+            "on_battery": bool(on_battery),
+            "static_model": "realesr-animevideov3",
+            "static_fixed_scale": None,
+            "anim_model": "realesr-animevideov3",
+            "tile": tile,
+            "threads": "2:2:2",
+            "webp_quality": 86,
+            "webp_method": 1,
+            "anim_quality": 82,
+            "max_ai_frames": 120 if on_battery else 200,
+        }
+
+    if has_realesrgan and (integrated or other_hw):
+        best = (integrated or other_hw)[0]
+        return {
+            "tier": "igpu",
+            "backend": "vulkan",
+            "gpu_index": best["index"],
+            "fallback_gpu_index": None,
+            "gpu_label": best.get("short_name") or best.get("name", "iGPU"),
+            "vram_gb": float(best.get("vram_gb", 0.0)),
+            "on_battery": bool(on_battery),
+            "static_model": "realesr-animevideov3",
+            "static_fixed_scale": None,
+            "anim_model": "realesr-animevideov3",
+            "tile": "200",         # desktop-safe tile size for shared-RAM iGPUs
+            "threads": "1:1:1",
+            "webp_quality": 86,
+            "webp_method": 1,
+            "anim_quality": 82,
+            "max_ai_frames": 16 if on_battery else 28,
+        }
+
+    return {
+        "tier": "cpu_only",
+        "backend": "cpu",
+        "gpu_index": None,
+        "fallback_gpu_index": None,
+        "gpu_label": "CPU Lanczos",
+        "vram_gb": 0.0,
+        "on_battery": bool(on_battery),
+        "static_model": "lanczos",
+        "static_fixed_scale": None,
+        "anim_model": "lanczos",
+        "tile": "0",
+        "threads": "1:1:1",
+        "webp_quality": 88,
+        "webp_method": 1,
+        "anim_quality": 82,
+        "max_ai_frames": 0,
+    }
+
+
+def _cpu_upscale_image(im: Image.Image, max_w: int, max_h: int) -> Image.Image:
+    """Fast, crisp hardware-independent CPU upscale fallback (Lanczos + subtle UnsharpMask)."""
+    if im.mode not in ("RGB", "RGBA"):
+        im = im.convert("RGB")
+    sw, sh = im.size
+    if sw <= 0 or sh <= 0:
+        return im
+    factor = min(max_w / sw, max_h / sh)
+    if factor > 1.01:
+        nw = max(1, int(round(sw * factor)))
+        nh = max(1, int(round(sh * factor)))
+        im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.15, percent=90, threshold=2))
+    elif im.width > max_w or im.height > max_h:
+        im.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+    return im
+
+
+def _extract_gif_frames(src: Path) -> Tuple[List[Image.Image], List[int]]:
+    """Extract all frames from GIF or animated WebP with proper RGBA compositing & safe durations."""
+    frames: List[Image.Image] = []
+    durations: List[int] = []
+    with Image.open(src) as im:
+        n_frames = getattr(im, "n_frames", 1)
+        bg_canvas = Image.new("RGB", im.size, (18, 18, 24))
+        for idx in range(n_frames):
+            im.seek(idx)
+            dur = int(im.info.get("duration", 60) or 60)
+            durations.append(max(20, min(5000, dur)))
+            rgba = im.convert("RGBA")
+            comp = bg_canvas.copy()
+            comp.paste(rgba, (0, 0), rgba)
+            frames.append(comp)
+    return frames, durations
+
+
 class UpscaleTask(QRunnable):
-    def __init__(self, src_path: str, signals: UpscaleSignals):
+    def __init__(self, src_path: str, signals: UpscaleSignals, profile: Optional[dict] = None):
         super().__init__()
         self.src_path = src_path
         self.signals = signals
+        self._profile_override = profile
+
+    def _emit_progress(self, text: str) -> None:
+        try:
+            self.signals.progress.emit(text)
+        except RuntimeError:
+            pass
+
+    @staticmethod
+    def _build_esrgan_cmd(
+        inp: str, outp: str, model: str, scale: str, tile: str, threads: str, gpu_idx: Optional[int]
+    ) -> List[str]:
+        cmd = [
+            str(REALESRGAN_BIN),
+            "-i", inp,
+            "-o", outp,
+            "-n", model,
+            "-s", scale,
+            "-t", tile,
+            "-j", threads,
+            "-f", "png",
+        ]
+        if gpu_idx is not None:
+            cmd.extend(["-g", str(gpu_idx)])
+        return cmd
 
     def run(self) -> None:
-        if not REALESRGAN_BIN.exists():
-            self.signals.finished.emit(False, "", "Real-ESRGAN binary not found")
+        profile = self._profile_override or get_upscale_profile()
+        if is_animated_image(self.src_path):
+            self._upscale_animated(profile)
             return
-        if self.src_path.lower().endswith(".gif"):
-            self._upscale_gif()
-            return
+        self._upscale_static(profile)
+
+    def _upscale_static(self, profile: dict) -> None:
         tmp_png = None
         try:
             src = Path(self.src_path)
@@ -564,55 +880,71 @@ class UpscaleTask(QRunnable):
                 self.signals.finished.emit(False, "", f"Already crisp ({sw}×{sh}) — no upscaling needed")
                 return
 
-            # Pick optimal fast scale factor targeting crisp 4K (3840x2160)
-            # realesr-animevideov3 is ~7x faster on GTX 1650 than realesrgan-x4plus and uses ~7x less battery
-            if sw <= 960 and sh <= 540:
-                scale = "4"
-            elif sw <= 1280 and sh <= 720:
-                scale = "3"
-            else:
-                scale = "2"
-
             stem = src.stem
             if not stem.endswith("-4k"):
                 out_path = src.with_name(f"{stem}-4k.webp")
             else:
                 out_path = src.with_suffix(".webp")
 
-            fd, tmp_png = tempfile.mkstemp(suffix=".png", prefix="wallpicker_up_")
-            os.close(fd)
-
             t0 = time.monotonic()
-            res = subprocess.run(
-                [
-                    str(REALESRGAN_BIN),
-                    "-i", str(src),
-                    "-o", tmp_png,
-                    "-n", "realesr-animevideov3",
-                    "-s", scale,
-                    "-t", "400",
-                    "-j", "2:2:2",
-                    "-g", "1",
-                    "-f", "png",
-                ],
-                cwd=str(REALESRGAN_BIN.parent),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=60,
-            )
-            if res.returncode != 0 or not os.path.exists(tmp_png) or os.path.getsize(tmp_png) < 1024:
-                self.signals.finished.emit(False, "", "Upscale failed")
-                return
+            used_label = profile["gpu_label"]
+            ai_ok = False
 
-            with Image.open(tmp_png) as im:
-                if im.mode not in ("RGB", "RGBA"):
-                    im = im.convert("RGB")
-                if im.width > 3840 or im.height > 2160:
-                    im.thumbnail((3840, 2160), Image.Resampling.LANCZOS)
-                w, h = im.size
-                # method=1 is ~4x faster than method=4 with nearly identical crisp WebP size
-                im.save(out_path, "WEBP", quality=86, method=1)
+            if profile["backend"] == "vulkan" and REALESRGAN_BIN.exists():
+                if profile.get("static_fixed_scale"):
+                    scale = profile["static_fixed_scale"]
+                elif sw <= 960 and sh <= 540:
+                    scale = "4"
+                elif sw <= 1280 and sh <= 720:
+                    scale = "3"
+                else:
+                    scale = "2"
+
+                fd, tmp_png = tempfile.mkstemp(suffix=".png", prefix="wallpicker_up_")
+                os.close(fd)
+
+                # Attempt primary GPU, then optional iGPU fallback if primary Vulkan device fails
+                attempts = [(profile["gpu_index"], profile["tile"], profile["threads"], profile["static_model"], scale, profile["gpu_label"])]
+                if profile.get("fallback_gpu_index") is not None:
+                    fb_scale = "4" if (sw <= 960 and sh <= 540) else ("3" if (sw <= 1280 and sh <= 720) else "2")
+                    attempts.append((profile["fallback_gpu_index"], "200", "1:1:1", "realesr-animevideov3", fb_scale, "iGPU"))
+
+                for g_idx, tile, threads, model, sc, lbl in attempts:
+                    self._emit_progress(f"Upscaling {src.stem} to 4K on {lbl}…")
+                    cmd = self._build_esrgan_cmd(str(src), tmp_png, model, sc, tile, threads, g_idx)
+                    try:
+                        res = subprocess.run(
+                            cmd,
+                            cwd=str(REALESRGAN_BIN.parent),
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=90,
+                        )
+                        if res.returncode == 0 and os.path.exists(tmp_png) and os.path.getsize(tmp_png) >= 1024:
+                            ai_ok = True
+                            used_label = lbl
+                            break
+                    except subprocess.TimeoutExpired:
+                        continue
+
+            if ai_ok and tmp_png:
+                with Image.open(tmp_png) as im:
+                    if im.mode not in ("RGB", "RGBA"):
+                        im = im.convert("RGB")
+                    if im.width > 3840 or im.height > 2160:
+                        im.thumbnail((3840, 2160), Image.Resampling.LANCZOS)
+                    w, h = im.size
+                    im.save(out_path, "WEBP", quality=profile["webp_quality"], method=profile["webp_method"])
+            else:
+                # Hardware-agnostic CPU fallback (no GPU / software Vulkan / driver error)
+                used_label = "CPU Lanczos"
+                self._emit_progress(f"Upscaling {src.stem} to 4K via CPU Lanczos…")
+                with Image.open(src) as im:
+                    im = ImageOps.exif_transpose(im)
+                    up_im = _cpu_upscale_image(im, 3840, 2160)
+                    w, h = up_im.size
+                    up_im.save(out_path, "WEBP", quality=profile["webp_quality"], method=1)
 
             # Verify new 4K WebP is valid before deleting the low-res original
             if out_path.exists() and out_path.stat().st_size > 2048:
@@ -626,7 +958,7 @@ class UpscaleTask(QRunnable):
             self.signals.finished.emit(
                 True,
                 str(out_path),
-                f"Upscaled to 4K ({w}×{h}, {sz_str}) in {dt:.1f}s · replaced original",
+                f"Upscaled to 4K via {used_label} ({w}×{h}, {sz_str}) in {dt:.1f}s · replaced original",
             )
         except Exception as e:
             self.signals.finished.emit(False, "", f"Upscale error: {e}")
@@ -637,83 +969,152 @@ class UpscaleTask(QRunnable):
                 except OSError:
                     pass
 
-    def _upscale_gif(self) -> None:
+    def _upscale_animated(self, profile: dict) -> None:
         tmp_dir = None
         try:
             src = Path(self.src_path)
-            out_path = src.with_name(f"{src.stem}-hd.webp")
-            tmp_dir = Path(tempfile.mkdtemp(prefix="wallpicker_gif_"))
-            in_dir = tmp_dir / "in"
-            up_dir = tmp_dir / "up"
-            in_dir.mkdir()
-            up_dir.mkdir()
+            with Image.open(src) as sim:
+                sw, sh = sim.size
+                n_frames = getattr(sim, "n_frames", 1)
+
+            # Single-frame .gif is actually a static image -> send to 4K static path
+            if n_frames <= 1:
+                self._upscale_static(profile)
+                return
+
+            # Guard against needlessly upscaling already-HD animated wallpapers (prevents multi-minute stalls!)
+            if sw >= 1920 or sh >= 1080:
+                self.signals.finished.emit(False, "", f"Already HD ({sw}×{sh}, {n_frames} frames) — no upscaling needed")
+                return
+
+            stem = src.stem
+            if not stem.endswith("-hd"):
+                out_path = src.with_name(f"{stem}-hd.webp")
+            else:
+                out_path = src.with_suffix(".webp")
 
             t0 = time.monotonic()
-            durations: List[int] = []
-            with Image.open(src) as im:
-                n_frames = getattr(im, "n_frames", 1)
-                for idx in range(n_frames):
-                    im.seek(idx)
-                    durations.append(int(im.info.get("duration", 50) or 50))
-                    im.convert("RGB").save(in_dir / f"{idx:05d}.png", "PNG")
+            self._emit_progress(f"Extracting {n_frames} frames from {src.name}…")
+            raw_frames, durations = _extract_gif_frames(src)
+            if not raw_frames:
+                self.signals.finished.emit(False, "", "Could not extract animation frames")
+                return
 
-            res = subprocess.run(
-                [
-                    str(REALESRGAN_BIN),
-                    "-i", str(in_dir),
-                    "-o", str(up_dir),
-                    "-n", "realesr-animevideov3",
-                    "-s", "2",
-                    "-t", "400",
-                    "-j", "2:2:2",
-                    "-g", "1",
-                    "-f", "png",
-                ],
-                cwd=str(REALESRGAN_BIN.parent),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=120,
+            # Lossless deduplication: identical frames are only upscaled once!
+            unique_frames: List[Image.Image] = []
+            frame_map: List[int] = []
+            seen: Dict[bytes, int] = {}
+            for fr in raw_frames:
+                digest = hashlib.blake2b(fr.tobytes(), digest_size=16).digest()
+                uid = seen.get(digest)
+                if uid is None:
+                    uid = len(unique_frames)
+                    seen[digest] = uid
+                    unique_frames.append(fr)
+                frame_map.append(uid)
+
+            n_unique = len(unique_frames)
+            use_ai = (
+                profile["backend"] == "vulkan"
+                and REALESRGAN_BIN.exists()
+                and n_unique <= int(profile.get("max_ai_frames", 0))
             )
-            if res.returncode != 0:
-                self.signals.finished.emit(False, "", "GIF upscale failed")
-                return
 
-            frames = []
-            w = h = 0
-            for idx in range(len(durations)):
-                fp = up_dir / f"{idx:05d}.png"
-                if not fp.exists():
-                    continue
-                with Image.open(fp) as fim:
-                    frame = fim.convert("RGB")
-                    if frame.width > 1920 or frame.height > 1080:
-                        frame.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
-                    w, h = frame.size
-                    frames.append(frame)
+            upscaled_unique: List[Image.Image] = []
+            used_label = profile["gpu_label"]
 
-            if not frames:
-                self.signals.finished.emit(False, "", "No upscaled GIF frames produced")
-                return
+            if use_ai:
+                tmp_dir = Path(tempfile.mkdtemp(prefix="wallpicker_gif_"))
+                in_dir = tmp_dir / "in"
+                up_dir = tmp_dir / "up"
+                in_dir.mkdir()
+                up_dir.mkdir()
 
-            frames[0].save(
+                for uid, fr in enumerate(unique_frames):
+                    fr.save(in_dir / f"{uid:05d}.png", "PNG", compress_level=1)
+
+                # Smart scale targeting <= 1920x1080 without wasting GPU work on 4K intermediate frames
+                anim_scale = "3" if (sw <= 640 and sh <= 360) else "2"
+                anim_tile = "160" if profile["tier"] == "igpu" else profile["tile"]
+                cmd = self._build_esrgan_cmd(
+                    str(in_dir), str(up_dir),
+                    profile["anim_model"], anim_scale, anim_tile, profile["threads"], profile["gpu_index"],
+                )
+                timeout_s = max(90, n_unique * (6 if profile["tier"] == "igpu" else 3))
+                self._emit_progress(f"Upscaling {n_unique} unique frames on {used_label}…")
+
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(REALESRGAN_BIN.parent),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                deadline = time.monotonic() + timeout_s
+                while proc.poll() is None:
+                    if time.monotonic() > deadline:
+                        proc.kill()
+                        proc.wait()
+                        break
+                    done = sum(1 for _ in up_dir.iterdir())
+                    self._emit_progress(f"Upscaling GIF on {used_label} ({done}/{n_unique} frames)…")
+                    time.sleep(0.35)
+
+                if proc.returncode == 0:
+                    ok_all = True
+                    for uid in range(n_unique):
+                        fp = up_dir / f"{uid:05d}.png"
+                        if not fp.exists():
+                            ok_all = False
+                            break
+                        with Image.open(fp) as fim:
+                            fr = fim.convert("RGB")
+                            if fr.width > 1920 or fr.height > 1080:
+                                fr.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
+                            upscaled_unique.append(fr)
+                    if not ok_all:
+                        upscaled_unique.clear()
+
+            # Hardware-agnostic CPU fallback (iGPU long-GIF protection, CPU-only, or AI failure)
+            if len(upscaled_unique) != n_unique:
+                upscaled_unique.clear()
+                used_label = "CPU Lanczos"
+                for uid, fr in enumerate(unique_frames):
+                    if uid % 10 == 0 or uid == n_unique - 1:
+                        self._emit_progress(f"Upscaling GIF via CPU Lanczos ({uid + 1}/{n_unique} frames)…")
+                    upscaled_unique.append(_cpu_upscale_image(fr, 1920, 1080))
+
+            final_frames = [upscaled_unique[uid] for uid in frame_map]
+            w, h = final_frames[0].size
+
+            self._emit_progress(f"Encoding {len(final_frames)}-frame animated WebP ({w}×{h})…")
+            final_frames[0].save(
                 out_path,
                 "WEBP",
                 save_all=True,
-                append_images=frames[1:],
-                duration=durations[: len(frames)],
+                append_images=final_frames[1:],
+                duration=durations[: len(final_frames)],
                 loop=0,
-                quality=82,
+                quality=profile["anim_quality"],
                 method=1,
             )
-            if out_path.exists() and out_path.stat().st_size > 2048 and out_path.resolve() != src.resolve():
-                delete_wallpaper_file(str(src))
+
+            # Strictly verify animated WebP integrity before deleting the original GIF
+            if out_path.exists() and out_path.stat().st_size > 2048:
+                with Image.open(out_path) as chk:
+                    if not getattr(chk, "is_animated", False) or getattr(chk, "n_frames", 0) < 2:
+                        raise RuntimeError("Encoded WebP is not a valid multi-frame animation")
+                if out_path.resolve() != src.resolve():
+                    delete_wallpaper_file(str(src))
+            else:
+                raise RuntimeError("Animated WebP output is missing or too small")
+
             dt = time.monotonic() - t0
             sz_str = fmt_file_size(out_path.stat().st_size)
             self.signals.finished.emit(
                 True,
                 str(out_path),
-                f"Upscaled GIF ({w}×{h}, {sz_str}) in {dt:.1f}s · replaced original",
+                f"Upscaled animation via {used_label} ({w}×{h}, {len(final_frames)}f, {sz_str}) in {dt:.1f}s · replaced original",
             )
         except Exception as e:
             self.signals.finished.emit(False, "", f"GIF upscale error: {e}")
@@ -761,6 +1162,70 @@ class ThumbTask(QRunnable):
                 self.signals.loaded.emit(self.path, img)
         except Exception:
             pass
+
+
+class _WebpAnimPlayer(QObject):
+    """Lightweight Pillow-backed preview player for animated WebP (when Qt6 lacks libqwebp QMovie)."""
+
+    frameChanged = pyqtSignal()
+
+    def __init__(self, path: str, parent=None):
+        super().__init__(parent)
+        self._path = path
+        self._im: Optional[Image.Image] = None
+        self._n_frames = 0
+        self._idx = 0
+        self._pm = QPixmap()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._advance)
+        try:
+            im = Image.open(path)
+            nf = getattr(im, "n_frames", 1)
+            if nf > 1:
+                self._im = im
+                self._n_frames = nf
+            else:
+                im.close()
+        except Exception:
+            self._im = None
+
+    def isValid(self) -> bool:
+        return self._im is not None and self._n_frames > 1
+
+    def start(self) -> None:
+        if self.isValid():
+            self._idx = 0
+            self._advance()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        if self._im is not None:
+            try:
+                self._im.close()
+            except Exception:
+                pass
+            self._im = None
+
+    def currentPixmap(self) -> QPixmap:
+        return self._pm
+
+    def _advance(self) -> None:
+        if not self._im:
+            return
+        try:
+            self._im.seek(self._idx)
+            dur = int(self._im.info.get("duration", 60) or 60)
+            frame = ImageOps.fit(self._im.convert("RGB"), (THUMB_W, THUMB_H), method=Image.Resampling.BILINEAR)
+            data = frame.tobytes("raw", "RGB")
+            qimg = QImage(data, frame.width, frame.height, frame.width * 3, QImage.Format.Format_RGB888).copy()
+            self._pm = QPixmap.fromImage(qimg)
+            self._idx = (self._idx + 1) % self._n_frames
+            self.frameChanged.emit()
+            # Cap preview frame rate to <=20fps so animated previews stay cool on battery
+            self._timer.start(max(50, min(2000, dur)))
+        except Exception:
+            self.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -823,12 +1288,21 @@ class CarouselWidget(QWidget):
                 return
             self._stop_active_movie()
             movie = QMovie(path)
-            movie.setCacheMode(QMovie.CacheMode.CacheNone)
-            movie.setScaledSize(QSize(THUMB_W, THUMB_H))
-            movie.frameChanged.connect(self.update)
-            movie.start()
-            self._active_movie = movie
-            self._active_movie_path = path
+            if movie.isValid():
+                movie.setCacheMode(QMovie.CacheMode.CacheNone)
+                movie.setScaledSize(QSize(THUMB_W, THUMB_H))
+                movie.frameChanged.connect(self.update)
+                movie.start()
+                self._active_movie = movie
+                self._active_movie_path = path
+            else:
+                # Fallback for animated WebP when Qt6 imageformats lacks libqwebp
+                player = _WebpAnimPlayer(path, self)
+                if player.isValid():
+                    player.frameChanged.connect(self.update)
+                    player.start()
+                    self._active_movie = player
+                    self._active_movie_path = path
         else:
             self._stop_active_movie()
 
@@ -1568,7 +2042,7 @@ class WallpaperManagerDialog(QDialog):
         self.folder_cb.currentIndexChanged.connect(self._apply_filters)
 
         self.type_cb = QComboBox()
-        self.type_cb.addItems(["All Types", "Static Only", "GIF Only"])
+        self.type_cb.addItems(["All Types", "Static Only", "Animated Only"])
         self.type_cb.currentIndexChanged.connect(self._apply_filters)
 
         self.sort_cb = QComboBox()
@@ -1758,10 +2232,10 @@ class WallpaperManagerDialog(QDialog):
         for it in self.all_enriched:
             if folder != "All Folders" and it["cat"] != folder:
                 continue
-            is_gif = it["path"].lower().endswith(".gif")
-            if ftype == "Static Only" and is_gif:
+            is_anim = is_animated_image(it["path"])
+            if ftype == "Static Only" and is_anim:
                 continue
-            if ftype == "GIF Only" and not is_gif:
+            if ftype == "Animated Only" and not is_anim:
                 continue
             if min_b is not None and it["size"] < min_b * 1024 * 1024:
                 continue
@@ -2008,6 +2482,7 @@ class WallPickerWindow(QWidget):
         bottom_bar.addWidget(self.info_label, stretch=1)
 
         self.upscale_signals = UpscaleSignals()
+        self.upscale_signals.progress.connect(self.info_label.setText)
         self.upscale_signals.finished.connect(self._on_upscale_finished)
         self._upscaling = False
 
@@ -2146,9 +2621,11 @@ class WallPickerWindow(QWidget):
         self.info_label.setText("   ·   ".join(parts))
 
     def _open_manager(self) -> None:
+        self.carousel._stop_active_movie()
         dlg = WallpaperManagerDialog(self, self.all_items, self.categories)
         dlg.deletedAny.connect(self._reload_after_delete)
         dlg.exec()
+        self.carousel._sync_active_movie()
         self.carousel.setFocus()
 
     def _reload_after_delete(self) -> None:
@@ -2173,7 +2650,8 @@ class WallPickerWindow(QWidget):
         self._upscaling = True
         self.upscale_btn.setEnabled(False)
         self.upscale_btn.setText("Upscaling…")
-        self.info_label.setText(f"Upscaling {item['name']} to 4K WebP on GPU…")
+        label = "animation" if is_animated_image(item["path"]) else "4K WebP"
+        self.info_label.setText(f"Preparing {item['name']} ({label})…")
         QThreadPool.globalInstance().start(UpscaleTask(item["path"], self.upscale_signals))
 
     def _on_upscale_finished(self, ok: bool, new_path: str, msg: str) -> None:
@@ -2202,12 +2680,12 @@ class WallPickerWindow(QWidget):
         self.carousel._stop_active_movie()
         self.hide()
         QApplication.processEvents()
-        is_gif = item["path"].lower().endswith(".gif")
-        # Non-blocking awww launch so GIF/static wallpapers start transitioning immediately
+        is_anim = is_animated_image(item["path"])
+        # Non-blocking awww launch so animated (GIF/WebP) and static wallpapers start immediately
         if not set_wallpaper_with_awww(item["path"], async_run=True):
-            if not is_gif:
+            if not is_anim:
                 set_cosmic_wallpaper(item["path"])
-        elif not is_gif:
+        elif not is_anim:
             set_cosmic_wallpaper(item["path"])
         mode = self.cfg.get("theme_mode", "auto" if self.cfg.get("auto_theme", True) else "off")
         if mode != "off":
