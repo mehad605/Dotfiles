@@ -95,10 +95,52 @@ def _ensure_static_image(image_path: str) -> Tuple[str, Optional[str]]:
     return image_path, None
 
 
-def generate_matugen_palette(image_path: str) -> Dict[str, str]:
-    """Run matugen 4.2 to get a full Material You 3 dark-mode tonal palette."""
+SCHEME_ALIASES = {
+    "silver": "scheme-monochrome",
+    "mono": "scheme-monochrome",
+    "monochrome": "scheme-monochrome",
+    "charcoal": "scheme-neutral",
+    "neutral": "scheme-neutral",
+    "vibrant": "scheme-vibrant",
+    "tonal": "scheme-tonal-spot",
+}
+
+
+def detect_matugen_scheme(image_path: str) -> str:
+    """Detect monochrome/silver/charcoal wallpapers (~3ms) so B&W images stay crisp silver/charcoal."""
+    try:
+        with Image.open(image_path) as im:
+            im.seek(0)
+            rgb = im.convert("RGB").resize((64, 64), Image.Resampling.BILINEAR)
+            sats = []
+            for r, g, b in rgb.getdata():
+                _, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+                if v > 0.08:
+                    sats.append(s)
+        if not sats:
+            return "scheme-monochrome"
+        sats.sort()
+        mean_sat = sum(sats) / len(sats)
+        p90_sat = sats[int(len(sats) * 0.90)]
+        if mean_sat < 0.14 and p90_sat < 0.28:
+            return "scheme-monochrome"
+        if mean_sat < 0.22 and p90_sat < 0.38:
+            return "scheme-neutral"
+    except Exception:
+        pass
+    return "scheme-tonal-spot"
+
+
+def generate_matugen_palette(image_path: str, scheme: str = "auto") -> Dict[str, str]:
+    """Run matugen 4.2 to get a full Material You 3 dark-mode tonal palette (with auto monochrome/charcoal)."""
     src_path, tmp_file = _ensure_static_image(image_path)
     try:
+        req = (scheme or "auto").strip().lower()
+        if req == "auto":
+            resolved_scheme = detect_matugen_scheme(src_path)
+        else:
+            resolved_scheme = SCHEME_ALIASES.get(req, req if req.startswith("scheme-") else "scheme-tonal-spot")
+
         raw = subprocess.check_output(
             [
                 "matugen",
@@ -108,6 +150,8 @@ def generate_matugen_palette(image_path: str) -> Dict[str, str]:
                 "0",
                 "-m",
                 "dark",
+                "-t",
+                resolved_scheme,
                 "--json",
                 "hex",
                 "--dry-run",
@@ -117,7 +161,7 @@ def generate_matugen_palette(image_path: str) -> Dict[str, str]:
         )
         data = json.loads(raw)
         colors_raw = data.get("colors", {})
-        c: Dict[str, str] = {}
+        c: Dict[str, str] = {"_scheme": resolved_scheme}
         for k, v in colors_raw.items():
             if isinstance(v, dict):
                 val = v.get("dark", {}).get("color") or v.get("default", {}).get("color")
@@ -145,12 +189,23 @@ def apply_material_you_icons(c: Dict[str, str]) -> str:
     on_surf = c.get("on_surface", "#f0dede")
 
     # Modern GNOME 47+ 3D Adwaita folder tones derived from Matugen Material 3 palette
-    front_hex = _mix(primary, on_surf, 0.14)       # Soft luminous front face (#a4caee)
-    back_hex = _mix(primary, surface, 0.34)        # Rich deeper back tab (#438de6)
-    rim_hex = _mix(primary, surface, 0.18)         # 3D bottom lip (#62a0ea)
-    hi1_hex = _mix(primary, "#ffffff", 0.38)       # Specular edge highlight (#afd4ff)
-    hi2_hex = _mix(primary, "#ffffff", 0.45)       # Specular edge highlight (#c0d5ea)
-    emblem_hex = _mix(primary, surface, 0.42)      # Crisp folder emblem tint (#3584e4 / #1c71d8)
+    pr, pg, pb = _hex_to_rgb(primary)
+    _, p_sat, _ = colorsys.rgb_to_hsv(pr, pg, pb)
+    if c.get("_scheme") == "scheme-monochrome" or p_sat < 0.06:
+        # Brushed anodized silver / titanium graphite 3D folders for Silver & Charcoal themes
+        front_hex = "#c2c6ce"
+        back_hex = "#686d76"
+        rim_hex = "#8f95a0"
+        hi1_hex = "#e4e7ec"
+        hi2_hex = "#f4f6f8"
+        emblem_hex = "#43474f"
+    else:
+        front_hex = _mix(primary, on_surf, 0.14)       # Soft luminous front face (#a4caee)
+        back_hex = _mix(primary, surface, 0.34)        # Rich deeper back tab (#438de6)
+        rim_hex = _mix(primary, surface, 0.18)         # 3D bottom lip (#62a0ea)
+        hi1_hex = _mix(primary, "#ffffff", 0.38)       # Specular edge highlight (#afd4ff)
+        hi2_hex = _mix(primary, "#ffffff", 0.45)       # Specular edge highlight (#c0d5ea)
+        emblem_hex = _mix(primary, surface, 0.42)      # Crisp folder emblem tint (#3584e4 / #1c71d8)
 
     prev_slot = ICON_SLOT_FILE.read_text(encoding="utf-8").strip() if ICON_SLOT_FILE.exists() else "B"
     slot = "A" if prev_slot == "B" else "B"
@@ -740,8 +795,20 @@ def reload_gtk_live() -> None:
         subprocess.Popen(["sh", "-c", reload_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def sync_all_themes(image_path: str) -> Dict[str, str]:
-    c = generate_matugen_palette(image_path)
+def _get_live_wallpaper() -> Optional[str]:
+    try:
+        out = subprocess.check_output(["awww", "query"], stderr=subprocess.DEVNULL, text=True, timeout=0.5)
+        for ln in out.splitlines():
+            m = re.search(r"image:\s*(.+)$", ln)
+            if m and Path(m.group(1).strip()).exists():
+                return m.group(1).strip()
+    except Exception:
+        pass
+    return None
+
+
+def sync_all_themes(image_path: str, scheme: str = "auto") -> Dict[str, str]:
+    c = generate_matugen_palette(image_path, scheme=scheme)
     apply_cosmic_v2(c)
     apply_kitty(c)
     apply_rofi(c)
@@ -752,8 +819,37 @@ def sync_all_themes(image_path: str) -> Dict[str, str]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: theme_sync.py <image_path>")
+    args = sys.argv[1:]
+    scheme = "auto"
+    img: Optional[str] = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--silver", "--mono", "--monochrome"):
+            scheme = "silver"
+        elif a in ("--charcoal", "--neutral"):
+            scheme = "charcoal"
+        elif a == "--auto":
+            scheme = "auto"
+        elif a == "--scheme" and i + 1 < len(args):
+            scheme = args[i + 1]
+            i += 1
+        elif not a.startswith("-"):
+            img = a
+        i += 1
+
+    if not img:
+        img = _get_live_wallpaper()
+    if not img:
+        print("Usage: theme_sync.py [image_path] [--silver | --charcoal | --auto | --scheme <name>]")
         sys.exit(1)
-    pal = sync_all_themes(sys.argv[1])
-    print("Synced Material 3 palette:", pal.get("primary"), "bg:", pal.get("surface"), "icons:", ICON_SLOT_FILE.read_text().strip() if ICON_SLOT_FILE.exists() else "?")
+
+    pal = sync_all_themes(img, scheme=scheme)
+    print(
+        f"Synced Material 3 palette ({pal.get('_scheme')}):",
+        pal.get("primary"),
+        "bg:",
+        pal.get("surface"),
+        "icons:",
+        ICON_SLOT_FILE.read_text().strip() if ICON_SLOT_FILE.exists() else "?",
+    )

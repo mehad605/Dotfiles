@@ -165,11 +165,14 @@ def load_config() -> dict:
         "card_style": "parallelogram",  # "parallelogram" | "rounded"
         "skew_px": 42,
         "auto_theme": True,
+        "theme_mode": "auto",  # "auto" | "silver" | "charcoal" | "off"
     }
     try:
         if CONFIG_FILE.exists():
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             defaults.update(data)
+            if "theme_mode" not in data:
+                defaults["theme_mode"] = "auto" if defaults.get("auto_theme", True) else "off"
     except Exception:
         pass
     return defaults
@@ -296,14 +299,14 @@ def _atomic_write(p: Path, data: str) -> None:
             pass
 
 
-def apply_cosmic_theme_from_wallpaper(image_path: str) -> bool:
+def apply_cosmic_theme_from_wallpaper(image_path: str, scheme: str = "auto") -> bool:
     """Launch full Material You 3 sync asynchronously so WallPicker closes & ripples instantly."""
     try:
         sync_script = Path(__file__).resolve().parent / "theme_sync.py"
         if not sync_script.exists():
             return False
         subprocess.Popen(
-            [sys.executable, str(sync_script), image_path],
+            [sys.executable, str(sync_script), image_path, "--scheme", scheme],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -1370,10 +1373,21 @@ class WallPickerWindow(QWidget):
         self._update_shape_label()
 
     def _update_theme_label(self) -> None:
-        self.theme_btn.setText("Theme: Auto" if self.cfg.get("auto_theme", True) else "Theme: Off")
+        labels = {
+            "auto": "Theme: Auto",
+            "silver": "Theme: Silver",
+            "charcoal": "Theme: Charcoal",
+            "off": "Theme: Off",
+        }
+        mode = self.cfg.get("theme_mode", "auto")
+        self.theme_btn.setText(labels.get(mode, "Theme: Auto"))
 
     def _toggle_auto_theme(self) -> None:
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", True)
+        order = ["auto", "silver", "charcoal", "off"]
+        cur = self.cfg.get("theme_mode", "auto")
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "auto"
+        self.cfg["theme_mode"] = nxt
+        self.cfg["auto_theme"] = (nxt != "off")
         save_config(self.cfg)
         self._update_theme_label()
 
@@ -1456,8 +1470,9 @@ class WallPickerWindow(QWidget):
                 set_cosmic_wallpaper(item["path"])
         elif not is_gif:
             set_cosmic_wallpaper(item["path"])
-        if self.cfg.get("auto_theme", True):
-            apply_cosmic_theme_from_wallpaper(item["path"])
+        mode = self.cfg.get("theme_mode", "auto" if self.cfg.get("auto_theme", True) else "off")
+        if mode != "off":
+            apply_cosmic_theme_from_wallpaper(item["path"], scheme=mode)
         self.close()
 
     def paintEvent(self, event) -> None:
