@@ -331,14 +331,19 @@ def _atomic_write(p: Path, data: str) -> None:
             pass
 
 
-def apply_cosmic_theme_from_wallpaper(image_path: str, scheme: str = "auto") -> bool:
+def apply_cosmic_theme_from_wallpaper(
+    image_path: str, scheme: str = "auto", seed_hex: Optional[str] = None
+) -> bool:
     """Launch full Material You 3 sync asynchronously so WallPicker closes & ripples instantly."""
     try:
         sync_script = Path(__file__).resolve().parent / "theme_sync.py"
         if not sync_script.exists():
             return False
+        cmd = [sys.executable, str(sync_script), image_path, "--scheme", scheme]
+        if seed_hex:
+            cmd.extend(["--seed", seed_hex])
         subprocess.Popen(
-            [sys.executable, str(sync_script), image_path, "--scheme", scheme],
+            cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -511,6 +516,43 @@ def scan_wallpapers(root_dir: Path) -> Tuple[List[dict], List[str]]:
 # ---------------------------------------------------------------------------
 class ThumbSignals(QObject):
     loaded = pyqtSignal(str, QImage)
+
+
+class _SwatchSignals(QObject):
+    ready = pyqtSignal(str, list)
+
+
+_SWATCH_CACHE: Dict[str, List[Dict[str, str]]] = {}
+
+
+def _load_theme_sync_swatches(image_path: str) -> List[Dict[str, str]]:
+    if image_path in _SWATCH_CACHE:
+        return _SWATCH_CACHE[image_path]
+    try:
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import theme_sync  # type: ignore
+
+        sw = theme_sync.extract_focal_swatches(image_path, count=4)
+        _SWATCH_CACHE[image_path] = sw
+        return sw
+    except Exception:
+        return []
+
+
+class _SwatchTask(QRunnable):
+    def __init__(self, path: str, signals: _SwatchSignals):
+        super().__init__()
+        self.path = path
+        self.signals = signals
+
+    def run(self) -> None:
+        sw = _load_theme_sync_swatches(self.path)
+        try:
+            self.signals.ready.emit(self.path, sw)
+        except RuntimeError:
+            pass
 
 
 class UpscaleSignals(QObject):
@@ -1805,6 +1847,7 @@ class HelpOverlay(QWidget):
             ("← / →  or  Wheel", "Navigate wallpapers"),
             ("Tab  /  Shift+Tab", "Switch wallpaper folder"),
             ("Enter  /  Click", "Apply wallpaper with ripple & theme sync"),
+            ("Alt + 1..4", "Pick extracted theme color swatch (dot 1 = Auto)"),
             ("Ctrl + U", "Fast GPU Upscale to 4K WebP (replaces original)"),
             ("Ctrl + R", "Jump to a random wallpaper"),
             ("D", "Open Filter & Batch-Delete Manager"),
@@ -2515,6 +2558,37 @@ class WallPickerWindow(QWidget):
         self.info_label.setStyleSheet(f"color: {M3_HEX['on_surface_variant']}; font-size: 12.5px;")
         bottom_bar.addWidget(self.info_label, stretch=1)
 
+        # Android-style 4-dot live theme swatches (dot 1 = smart center-weighted Auto; click any to override)
+        self._swatch_signals = _SwatchSignals()
+        self._swatch_signals.ready.connect(self._on_swatches_ready)
+        self._swatch_timer = QTimer(self)
+        self._swatch_timer.setSingleShot(True)
+        self._swatch_timer.timeout.connect(self._fetch_current_swatches)
+        self._current_swatches: List[Dict[str, str]] = []
+        self._selected_swatch_idx: int = 0
+        self._user_picked_swatch: bool = False
+
+        self.swatch_box = QFrame()
+        self.swatch_box.setFixedHeight(34)
+        self.swatch_box.setStyleSheet(
+            f"QFrame {{ background-color: {M3_HEX['surface_high']}; border: 1px solid {M3_HEX['outline']}; border-radius: 17px; }}"
+        )
+        sw_lay = QHBoxLayout(self.swatch_box)
+        sw_lay.setContentsMargins(10, 0, 10, 0)
+        sw_lay.setSpacing(7)
+        self.swatch_btns: List[QPushButton] = []
+        for idx in range(4):
+            sb = QPushButton()
+            sb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            sb.setCursor(Qt.CursorShape.PointingHandCursor)
+            sb.setFixedSize(18, 18)
+            sb.clicked.connect(lambda _checked=False, i=idx: self._select_swatch(i))
+            sb.hide()
+            sw_lay.addWidget(sb)
+            self.swatch_btns.append(sb)
+        self.swatch_box.setVisible(self.cfg.get("theme_mode", "auto") != "off")
+        bottom_bar.addWidget(self.swatch_box)
+
         self.upscale_signals = UpscaleSignals()
         self.upscale_signals.progress.connect(self.info_label.setText)
         self.upscale_signals.finished.connect(self._on_upscale_finished)
@@ -2609,6 +2683,11 @@ class WallPickerWindow(QWidget):
         self.cfg["auto_theme"] = (nxt != "off")
         save_config(self.cfg)
         self._update_theme_label()
+        if hasattr(self, "swatch_box"):
+            self.swatch_box.setVisible(nxt != "off")
+            self._user_picked_swatch = False
+            self._selected_swatch_idx = 0
+            self._render_swatch_dots()
 
     def _set_category(self, category: str) -> None:
         opts = ["All"] + self.categories
@@ -2700,6 +2779,64 @@ class WallPickerWindow(QWidget):
         parts.append(name)
         self.info_label.setText("   ·   ".join(parts))
 
+        # Reset swatch selection to Auto (dot 0) & update dots cleanly
+        self._selected_swatch_idx = 0
+        self._user_picked_swatch = False
+        if item["path"] in _SWATCH_CACHE:
+            self._current_swatches = _SWATCH_CACHE[item["path"]]
+            self._render_swatch_dots()
+        else:
+            self._swatch_timer.start(75)
+
+    def _fetch_current_swatches(self) -> None:
+        if not self.carousel.items:
+            return
+        path = self.carousel.items[self.carousel.current_index]["path"]
+        if path in _SWATCH_CACHE:
+            self._current_swatches = _SWATCH_CACHE[path]
+            self._render_swatch_dots()
+            return
+        QThreadPool.globalInstance().start(_SwatchTask(path, self._swatch_signals))
+
+    def _on_swatches_ready(self, path: str, swatches: List[Dict[str, str]]) -> None:
+        if not self.carousel.items:
+            return
+        if self.carousel.items[self.carousel.current_index]["path"] != path:
+            return
+        self._current_swatches = swatches
+        if self._selected_swatch_idx >= len(swatches):
+            self._selected_swatch_idx = 0
+        self._render_swatch_dots()
+
+    def _select_swatch(self, idx: int) -> None:
+        if 0 <= idx < len(self._current_swatches):
+            self._selected_swatch_idx = idx
+            self._user_picked_swatch = (idx != 0) or (self.cfg.get("theme_mode", "auto") != "auto")
+            self._render_swatch_dots()
+
+    def _render_swatch_dots(self) -> None:
+        if not hasattr(self, "swatch_btns"):
+            return
+        if not self._current_swatches or self.cfg.get("theme_mode", "auto") == "off":
+            self.swatch_box.hide()
+            return
+        self.swatch_box.show()
+        for i, btn in enumerate(self.swatch_btns):
+            if i < len(self._current_swatches):
+                sw = self._current_swatches[i]
+                hx = sw["hex"]
+                selected = (i == self._selected_swatch_idx)
+                border = "2.5px solid #ffffff" if selected else "1px solid rgba(255,255,255,0.28)"
+                btn.setStyleSheet(
+                    f"QPushButton {{ background-color: {hx}; border: {border}; border-radius: 9px; }}"
+                    f"QPushButton:hover {{ border: 2px solid #ffffff; }}"
+                )
+                role = "Auto" if i == 0 else f"Swatch {i + 1}"
+                btn.setToolTip(f"{role}: {sw['label']}")
+                btn.show()
+            else:
+                btn.hide()
+
     def _open_manager(self) -> None:
         self.carousel._stop_active_movie()
         dlg = WallpaperManagerDialog(self, self.all_items, self.categories)
@@ -2772,7 +2909,15 @@ class WallPickerWindow(QWidget):
             set_cosmic_wallpaper(item["path"])
         mode = self.cfg.get("theme_mode", "auto" if self.cfg.get("auto_theme", True) else "off")
         if mode != "off":
-            apply_cosmic_theme_from_wallpaper(item["path"], scheme=mode)
+            seed_hex = None
+            eff_scheme = mode
+            if self._current_swatches and 0 <= self._selected_swatch_idx < len(self._current_swatches):
+                if mode == "auto" or self._user_picked_swatch:
+                    sw = self._current_swatches[self._selected_swatch_idx]
+                    eff_scheme = sw["scheme"]
+                    if eff_scheme == "scheme-tonal-spot":
+                        seed_hex = sw["hex"]
+            apply_cosmic_theme_from_wallpaper(item["path"], scheme=eff_scheme, seed_hex=seed_hex)
         self.close()
 
     def paintEvent(self, event) -> None:
@@ -2849,6 +2994,10 @@ class WallPickerWindow(QWidget):
             self.carousel.step(1)
         elif key == Qt.Key.Key_Left:
             self.carousel.step(-1)
+        elif (mods & Qt.KeyboardModifier.AltModifier) and key in (
+            Qt.Key.Key_1, Qt.Key.Key_2, Qt.Key.Key_3, Qt.Key.Key_4
+        ):
+            self._select_swatch(key - Qt.Key.Key_1)
         elif (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_R:
             self._pick_random()
         elif (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_U:
