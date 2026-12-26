@@ -16,7 +16,7 @@ Your single source of truth for **everything** installed, tuned, and automated o
 | **Filter & bulk-delete wallpapers** | Press **`D`** inside `Alt + L` (filter by folder/size/width/height → `Ctrl`/`Shift` select → `D`) |
 | **Voice-to-Text anywhere (Parakeet V3 + AI prompts)** | **`Alt + Space`** to start, **`Alt + Space`** again to stop & auto-paste (`handy` opens settings) |
 | **Open clipboard history & auto-paste** | **`Super + V`** (`Enter` pastes, `Shift+Enter` pastes in terminal, `Alt+1..9` quick paste) |
-| **Take a screenshot (copy + save)** | **`Print`** (area) or **`Super + Print`** (screen) → **`Enter`** |
+| **Take a screenshot (copy + save, zero popups)** | **`Print`** (area on cursor monitor) · **`Super+Print`** (full cursor monitor) · **`Alt+Print`** (all monitors) |
 | **Record screen quickly (no OBS)** | `rec-quick` (stop with `Ctrl+C` or `rec-stop`) |
 | **Record with OBS Studio** | Open **OBS** → pick Scene `1`–`4` → **`F9`** Start/Stop · **`F10`** Pause · **`F8`** Save last 60s |
 | **Mute mic in OBS** | **`Ctrl + Shift + M`** |
@@ -179,7 +179,11 @@ rec-shrink video.mp4             # General high-efficiency HEVC shrink (CQP 26)
   - Re-apply defaults anytime with `handy-setup` (or update binary with `handy-setup --install`).
 - **Clipboard Popup (`Super + V` / `cosmic-clip`):** True Wayland layer-shell Material 3 popup with live wallpaper art header (`wl-clip-persist` + `cliphist`).
   - **`Enter`** = auto-paste (`ydotool`) · **`Shift+Enter`** = terminal paste (`Ctrl+Shift+V`) · **`Ctrl+Enter`** = copy only · **`Alt+1..9`** = quick paste · **`Tab`** = filter · **`Ctrl+P`** = pin · **`Del`** = delete.
-- **Screenshots (`Print` / `Super + Print`):** Instant Flameshot capture via `cosmic-screenshot-wrap` (single-MIME raw PNG to `wl-copy` in ~15 ms with zero clipboard stall; press **`Enter`** to accept & copy).
+- **Screenshots (`Print` / `Super + Print` / `Alt + Print` — Zero Monitor-Picker Popups):**
+  - Powered by native `grim` + instant automatic mouse-cursor monitor detection + `satty` (`cosmic-screenshot-wrap`, single-MIME `wl-copy --type image/png` ~15 ms, auto-saves to `Screenshots/`):
+    - **`Print`** — Opens `satty` fullscreen on whichever monitor your mouse cursor is on (crop + Flameshot-style annotations; **`Enter`** copies, saves & exits; **`Esc`** cancels).
+    - **`Super + Print`** — Instantly captures the **entire monitor under your mouse cursor** (no popups, no clicks).
+    - **`Alt + Print`** — Instantly captures **both / all monitors at once** (no popups, no clicks).
 - **Kitty / Zsh Live Autocomplete:** Typing shows a clean green live history dropdown (`↓`/`↑`/`Tab` navigate, **`Ctrl+↑`/`Ctrl+↓`** step through full chronological history, **`Ctrl+R`** opens full fuzzy `fzf` history).
 
 ---

@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Fast, Race-Free Wayland Screenshot Wrapper for Flameshot on COSMIC
+# Instant, Zero-Popup, Cursor-Monitor-Aware Wayland Screenshot Engine (COSMIC)
 #
-# WHY: On Wayland, Qt's QClipboard advertises ~15 image MIME types (png, bmp,
-# tiff, webp, xpm, ...), causing wl-clip-persist to force Flameshot to re-encode
-# the screenshot 15 times sequentially ("image is still copying / try later").
-# Piping `flameshot gui --raw` directly into `wl-copy --type image/png` sends
-# ONLY 1 clean PNG MIME type (~15 ms), keeps full Flameshot annotation tools,
-# and saves a timestamped copy automatically.
+# Modes:
+#   Print         -> cosmic-screenshot-wrap area    : Freeze cursor monitor in Satty (crop + annotate, Enter copies & saves)
+#   Super + Print -> cosmic-screenshot-wrap monitor : Instant full capture of the monitor under your mouse cursor
+#   Alt + Print   -> cosmic-screenshot-wrap all     : Instant full capture of ALL monitors combined
+#
+# Why this beats Flameshot on Wayland:
+#   - Uses native `grim` (zwlr_screencopy) -> ZERO XDG portal "choose screen" popup!
+#   - Auto-detects the exact monitor under your mouse cursor (~80ms via invisible
+#     GtkLayerShell enter-notify probe; falls back to active output / primary).
+#   - Pipes single-MIME `wl-copy --type image/png` (~15ms, zero wl-clip-persist stall).
 # =============================================================================
 
 set -uo pipefail
 
 MODE="${1:-area}"
-TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-XXXXXX.png")"
-trap 'rm -f "$TMP_PNG"' EXIT
 
 # Pick screenshot save directory (prefers Shared_Storage if present, else XDG Pictures)
 if [ -d "$HOME/Shared_Storage/Pictures" ]; then
@@ -23,33 +25,194 @@ else
   PIC_DIR="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")"
   SAVE_DIR="$PIC_DIR/Screenshots"
 fi
+mkdir -p "$SAVE_DIR"
 
-REGION_ARGS=()
-if [ "$MODE" = "monitor" ]; then
-  outputs="$(cosmic-randr list --kdl 2>/dev/null || true)"
-  output_count="$(printf '%s\n' "$outputs" | grep -c '^output.*enabled=#true' || true)"
-  geometry=""
-  if [ "$output_count" -le 1 ]; then
-    geometry="$(printf '%s\n' "$outputs" | awk '
-      /^output.*enabled=#true/ { out=1 }
-      out && /position/ { px=$2; py=$3 }
-      out && /mode.*current=#true/ { w=$2; h=$3; print w "x" h "+" px "+" py; exit }
-    ')"
-  elif command -v slurp >/dev/null 2>&1; then
-    geometry="$(slurp -o -f '%wx%h+%x+%y' 2>/dev/null || true)"
+STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
+SAVE_FILE="$SAVE_DIR/${STAMP}.png"
+
+detect_cursor_output() {
+  python3 - <<'PY'
+import re, subprocess, sys
+
+# 1. Read enabled Wayland outputs & exact geometry from cosmic-randr
+outputs = []
+try:
+    raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=2)
+    raw = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+    cur = None
+    for ln in raw.splitlines():
+        m_out = re.match(r"^(\S+)\s+\(enabled\)", ln.strip())
+        if m_out:
+            cur = {"name": m_out.group(1), "x": 0, "y": 0, "w": 0, "h": 0}
+            outputs.append(cur)
+            continue
+        if cur is None:
+            continue
+        m_pos = re.search(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", ln)
+        if m_pos:
+            cur["x"], cur["y"] = int(m_pos.group(1)), int(m_pos.group(2))
+        m_mode = re.search(r"(\d+)x(\d+)\s+@.*\(current\)", ln)
+        if m_mode:
+            cur["w"], cur["h"] = int(m_mode.group(1)), int(m_mode.group(2))
+except Exception:
+    pass
+
+if not outputs:
+    sys.exit(0)
+if len(outputs) == 1:
+    print(outputs[0]["name"])
+    sys.exit(0)
+
+# 2. Detect exact monitor under physical mouse pointer via invisible GtkLayerShell enter-notify (~80ms)
+def match_geo(gx, gy, gw, gh):
+    for o in outputs:
+        if o["x"] == gx and o["y"] == gy:
+            return o["name"]
+    for o in outputs:
+        if o["w"] == gw and o["h"] == gh:
+            return o["name"]
+    return None
+
+picked = None
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
+
+    disp = Gdk.Display.get_default()
+    if disp:
+        wins = []
+        hit = [None]
+        for i in range(disp.get_n_monitors()):
+            mon = disp.get_monitor(i)
+            geo = mon.get_geometry()
+            w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+            w.set_app_paintable(True)
+            vis = w.get_screen().get_rgba_visual()
+            if vis:
+                w.set_visual(vis)
+            w.connect("draw", lambda wid, cr: (cr.set_source_rgba(0, 0, 0, 0.004), cr.paint(), True)[-1])
+            GtkLayerShell.init_for_window(w)
+            GtkLayerShell.set_layer(w, GtkLayerShell.Layer.OVERLAY)
+            GtkLayerShell.set_monitor(w, mon)
+            GtkLayerShell.set_keyboard_mode(w, GtkLayerShell.KeyboardMode.NONE)
+            for edge in (
+                GtkLayerShell.Edge.TOP,
+                GtkLayerShell.Edge.BOTTOM,
+                GtkLayerShell.Edge.LEFT,
+                GtkLayerShell.Edge.RIGHT,
+            ):
+                GtkLayerShell.set_anchor(w, edge, True)
+            GtkLayerShell.set_exclusive_zone(w, -1)
+            w.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+
+            def _on_enter(wid, ev, g=geo):
+                if hit[0] is None:
+                    hit[0] = (g.x, g.y, g.width, g.height)
+                    Gtk.main_quit()
+                return False
+
+            w.connect("enter-notify-event", _on_enter)
+            w.connect("motion-notify-event", _on_enter)
+            w.show_all()
+            wins.append(w)
+
+        GLib.timeout_add(140, Gtk.main_quit)
+        Gtk.main()
+        for w in wins:
+            w.destroy()
+
+        if hit[0]:
+            picked = match_geo(*hit[0])
+
+        # Fallback: NULL-monitor layer surface (compositor's active/focused output)
+        if not picked:
+            w0 = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+            w0.set_default_size(1, 1)
+            w0.set_app_paintable(True)
+            vis = w0.get_screen().get_rgba_visual()
+            if vis:
+                w0.set_visual(vis)
+            GtkLayerShell.init_for_window(w0)
+            GtkLayerShell.set_layer(w0, GtkLayerShell.Layer.OVERLAY)
+            GtkLayerShell.set_keyboard_mode(w0, GtkLayerShell.KeyboardMode.NONE)
+            w0.show_all()
+            GLib.timeout_add(80, Gtk.main_quit)
+            Gtk.main()
+            gw = w0.get_window()
+            if gw:
+                m = disp.get_monitor_at_window(gw)
+                if m:
+                    g = m.get_geometry()
+                    picked = match_geo(g.x, g.y, g.width, g.height)
+            w0.destroy()
+except Exception:
+    pass
+
+print(picked or outputs[0]["name"])
+PY
+}
+
+notify_shot() {
+  local title="$1"
+  local file="$2"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "Screenshot" -t 2200 -i "$file" "$title" "$(basename "$file")" 2>/dev/null || true
   fi
-  if [ -n "$geometry" ]; then
-    REGION_ARGS=(--region "$geometry")
-  fi
-fi
+}
 
-# Run Flameshot GUI in raw PNG mode (full annotation tools; stdout = clean PNG bytes)
-XDG_CURRENT_DESKTOP=Sway flameshot gui "${REGION_ARGS[@]}" --raw > "$TMP_PNG" 2>/dev/null || true
+case "$MODE" in
+  all|full)
+    if grim "$SAVE_FILE" 2>/dev/null && [ -s "$SAVE_FILE" ]; then
+      wl-copy --type image/png < "$SAVE_FILE"
+      notify_shot "Full screenshot copied (All monitors)" "$SAVE_FILE"
+    fi
+    ;;
 
-# Verify valid PNG header (\x89PNG) so pressing Esc never touches clipboard
-if [ -s "$TMP_PNG" ] && head -c 4 "$TMP_PNG" | grep -q $'\x89PNG'; then
-  # Single MIME type copy (~15ms, zero wl-clip-persist race!)
-  wl-copy --type image/png < "$TMP_PNG"
-  mkdir -p "$SAVE_DIR"
-  cp -f "$TMP_PNG" "$SAVE_DIR/$(date +%Y-%m-%d_%H-%M-%S).png"
-fi
+  monitor|screen)
+    OUT="$(detect_cursor_output)"
+    if [ -n "$OUT" ]; then
+      grim -o "$OUT" "$SAVE_FILE" 2>/dev/null
+    else
+      grim "$SAVE_FILE" 2>/dev/null
+    fi
+    if [ -s "$SAVE_FILE" ]; then
+      wl-copy --type image/png < "$SAVE_FILE"
+      notify_shot "Monitor screenshot copied (${OUT:-active})" "$SAVE_FILE"
+    fi
+    ;;
+
+  area|*)
+    OUT="$(detect_cursor_output)"
+    if command -v satty >/dev/null 2>&1; then
+      TMP_RAW="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-raw-XXXXXX.png")"
+      trap 'rm -f "$TMP_RAW"' EXIT
+      if [ -n "$OUT" ]; then
+        grim -o "$OUT" "$TMP_RAW" 2>/dev/null
+      else
+        grim "$TMP_RAW" 2>/dev/null
+      fi
+      [ -s "$TMP_RAW" ] || exit 1
+      satty \
+        --filename "$TMP_RAW" \
+        --fullscreen current-screen \
+        --initial-tool crop \
+        --output-filename "$SAVE_FILE" \
+        --copy-command "wl-copy --type image/png" \
+        --actions-on-enter "save-to-clipboard,save-to-file,exit" \
+        --actions-on-escape "exit" \
+        --save-after-copy \
+        --early-exit \
+        --notification-thumbnail screenshot
+    elif command -v slurp >/dev/null 2>&1; then
+      GEOM="$(slurp 2>/dev/null || true)"
+      [ -n "$GEOM" ] || exit 0
+      if grim -g "$GEOM" "$SAVE_FILE" 2>/dev/null && [ -s "$SAVE_FILE" ]; then
+        wl-copy --type image/png < "$SAVE_FILE"
+        notify_shot "Area screenshot copied" "$SAVE_FILE"
+      fi
+    fi
+    ;;
+esac

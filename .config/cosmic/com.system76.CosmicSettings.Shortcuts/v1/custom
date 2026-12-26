@@ -17,8 +17,15 @@
             Super,
         ],
         key: "Print",
-        description: Some("Flameshot Monitor"),
+        description: Some("Screenshot Full Monitor (Cursor)"),
     ): Spawn("sh -c \"$HOME/.local/bin/cosmic-screenshot-wrap monitor\""),
+    (
+        modifiers: [
+            Alt,
+        ],
+        key: "Print",
+        description: Some("Screenshot All Monitors"),
+    ): Spawn("sh -c \"$HOME/.local/bin/cosmic-screenshot-wrap all\""),
     (
         modifiers: [
             Super,
@@ -28,7 +35,7 @@
     (
         modifiers: [],
         key: "Print",
-        description: Some("Flameshot Area"),
+        description: Some("Screenshot Area (Cursor Monitor)"),
     ): Spawn("sh -c \"$HOME/.local/bin/cosmic-screenshot-wrap area\""),
     (
         modifiers: [
