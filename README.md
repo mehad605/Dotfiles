@@ -14,6 +14,7 @@ git clone https://github.com/mehad605/my-rig ~/my-rig
 ~/my-rig/bootstrap.sh               # Full restore (auto-resumes if interrupted; multi-run drift check after completion)
 ~/my-rig/bootstrap.sh --universal   # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
 ~/my-rig/bootstrap.sh --minimal     # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+~/my-rig/bootstrap.sh --gaming      # Include optional Gamer Setup without prompting (or --no-gaming to skip)
 ~/my-rig/bootstrap.sh --check       # Read-only drift & status check (shows uninstalled apps / changed configs)
 ~/my-rig/bootstrap.sh --demo        # Preview the live TrueColor TUI dashboard safely (no changes)
 ~/my-rig/bootstrap.sh --no-tui      # Plain scrolling text mode instead of the live TUI
@@ -64,6 +65,7 @@ git clone https://github.com/mehad605/my-rig $HOME\my-rig
 cd $HOME\my-rig
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (auto-resumes; multi-run drift check)
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Gaming          # Include optional Gamer Setup (Steam, Heroic, Ludusavi)
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Demo            # Preview the live TUI dashboard safely
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat
@@ -104,6 +106,13 @@ What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave
 - `remove-wifi-cpu "<SSID>"` — Remove Wi-Fi from Turbo-OFF list
 - `turbo` / `turbo-status` — Show Turbo state, power, Wi-Fi & Turbo-OFF list
 - `turbo-on` / `turbo-off` — Force Turbo ON or OFF right now (no sudo)
+
+### Optional Gamer Setup (`install-gaming.sh` / `--gaming`)
+Asked automatically on first run of `bootstrap.sh` (or run `~/my-rig/install-gaming.sh` anytime):
+- **Stack:** `cachyos-gaming-meta` (`proton-cachyos-slr`, `wine-cachyos-opt`, `umu-launcher`, `winetricks`, `protontricks`, 32/64-bit Vulkan & audio libs), `steam`, `heroic-games-launcher` (Epic/GOG/Amazon), `faugus-launcher` (minimalist runner for standalone `.exe` games), `gamescope` (FSR upscaling & Wayland fullscreen fix), `mangohud` + `lib32-mangohud`, `protonup-qt`, `ludusavi-bin`, plus `/etc/sysctl.d/99-gaming.conf` (`vm.max_map_count=2147483642`).
+- **Launch wrapper (`game-auto-gpu`):** Put `game-auto-gpu %command%` (or `MANGOHUD=1 game-auto-gpu %command%`) in Steam / Heroic / Faugus launch options — auto-offloads OpenGL + Vulkan/DXVK to NVIDIA GTX 1650 in hybrid mode, enables NVAPI, and chains CachyOS `game-performance`.
+- **MangoHud:** Ultra-compact single-row horizontal HUD at top-left (`FPS + 1% Low`, `ms`, `GPU % / °C / VRAM`, `CPU % / °C`, `RAM`) — press **`RightShift + F12`** to toggle on/off.
+- **Ludusavi (`ludusavi-configure`):** Dark theme, `zstd` compressed backups (3 snapshots, store screenshots excluded) saved to `~/Shared_Storage/000-backup/ludusavi`, auto-scanning Steam, Heroic, and `~/Shared_Storage/Games`.
 
 ### GPU, Touchpad, Battery & Auto-Maintenance
 - `integrated` / `hybrid` / `dedicated` / `gpu-status` — EnvyControl GPU mode switching & RTD3 status

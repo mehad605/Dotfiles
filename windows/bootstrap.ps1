@@ -28,6 +28,8 @@
 param(
     [switch]$Minimal,
     [switch]$SkipApps,
+    [switch]$Gaming,
+    [switch]$NoGaming,
     [switch]$HardenPrivacy,
     [switch]$Check,
     [switch]$Yes,
@@ -106,9 +108,26 @@ $DailyPkgs = @(
     "LocalSend.LocalSend", "KDE.KDEConnect", "Proton.ProtonVPN", "Microsoft.VisualStudioCode"
 )
 $HeavyPkgs = @("Google.AndroidStudio", "TheDocumentFoundation.LibreOffice", "OBSProject.OBSStudio")
+$GamingPkgs = @("Valve.Steam", "HeroicGamesLauncher.HeroicGamesLauncher", "mtkennerly.ludusavi")
+
+# Resolve persisted/interactive optional Gamer Setup choice
+$stInit = Get-State
+$script:EnableGaming = $false
+if ($Gaming) { $script:EnableGaming = $true }
+elseif ($NoGaming) { $script:EnableGaming = $false }
+elseif ($null -ne $stInit.PSObject.Properties["gaming"]) { $script:EnableGaming = [bool]$stInit.gaming }
+elseif (-not $Check -and -not $Demo -and -not $Yes) {
+    $gAns = Read-Host "Include optional Gamer Setup (Steam, Heroic Games Launcher, Ludusavi)? [y/N]"
+    $script:EnableGaming = ($gAns -match '^[yY]([eE][sS])?$')
+}
+if (-not $Check -and -not $Demo) {
+    $stInit | Add-Member -NotePropertyName "gaming" -NotePropertyValue $script:EnableGaming -Force
+    Save-State $stInit
+}
 
 $DesiredApps = @($CorePkgs + $DailyPkgs)
 if (-not $Minimal) { $DesiredApps += $HeavyPkgs }
+if ($script:EnableGaming) { $DesiredApps += $GamingPkgs }
 
 function Optimize-WingetSpeed {
     # Fix notoriously slow default Delivery Optimization ('do') downloader by switching winget to 'wininet'

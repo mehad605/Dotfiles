@@ -110,7 +110,7 @@ def read_net_rx_bytes() -> int:
 
 
 # Weighted steps (key, display title, relative time weight)
-STEPS: List[Tuple[str, str, int]] = [
+BASE_STEPS: List[Tuple[str, str, int]] = [
     ("packages",        "Packages, Fastest Mirrors & Parallel Downloads", 45),
     ("stow",            "Link Home Configs via GNU Stow",                5),
     ("parallel_assets", "Parallel Fetch (Icons, Upscaler, Wallpapers, Ext)", 28),
@@ -118,6 +118,8 @@ STEPS: List[Tuple[str, str, int]] = [
     ("sys_services",    "Enable System Services & Timers",               7),
     ("user_and_brave",  "Enable User Services & Apply Brave Defaults",   7),
 ]
+GAMING_STEP: Tuple[str, str, int] = ("gaming", "Gamer Setup (Steam, Heroic, Faugus, Proton, MangoHud, Ludusavi)", 22)
+STEPS: List[Tuple[str, str, int]] = list(BASE_STEPS)
 
 
 class StateStore:
@@ -459,10 +461,13 @@ class BootstrapTUI:
 
 
 def main() -> int:
+    global STEPS
     load_accent_from_matugen()
     args = sys.argv[1:]
     demo = "--demo" in args
-    args = [a for a in args if a != "--demo"]
+    with_gaming = "--gaming" in args
+    args = [a for a in args if a not in ("--demo", "--gaming")]
+    STEPS = list(BASE_STEPS) + ([GAMING_STEP] if with_gaming else [])
 
     dot_dir = Path(os.environ.get("DOT", str(Path.home() / "my-rig")))
     state_dir = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "my-rig"

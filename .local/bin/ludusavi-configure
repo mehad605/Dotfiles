@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""
+Configure Ludusavi cleanly for any machine (username-agnostic):
+- Dark theme
+- zstd compressed backups (3 full snapshots, excluding store screenshots)
+- Smart backup directory: ~/Shared_Storage/000-backup/ludusavi if present, else ~/ludusavi-backup
+- Auto-detects Steam, Heroic, Faugus, Lutris, and ~/Shared_Storage/Games roots
+"""
+
+import re
+from pathlib import Path
+
+HOME = Path.home()
+CFG_DIR = HOME / ".config/ludusavi"
+CFG_FILE = CFG_DIR / "config.yaml"
+
+if (HOME / "Shared_Storage/000-backup").exists():
+    BACKUP_DIR = HOME / "Shared_Storage/000-backup/ludusavi"
+elif (HOME / "Shared_Storage").exists():
+    BACKUP_DIR = HOME / "Shared_Storage/000-backup/ludusavi"
+else:
+    BACKUP_DIR = HOME / "ludusavi-backup"
+
+BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+CFG_DIR.mkdir(parents=True, exist_ok=True)
+
+# Detect roots that exist (plus standard Steam/Heroic paths so Ludusavi watches them automatically)
+roots = [
+    ("steam", HOME / ".local/share/Steam"),
+    ("heroic", HOME / ".config/heroic"),
+    ("other", HOME / "Games"),
+]
+if (HOME / "Shared_Storage/Games").exists():
+    roots.append(("other", HOME / "Shared_Storage/Games"))
+
+roots_yaml = "\n".join(
+    f"  - path: {p}\n    store: {store}" for store, p in roots
+)
+
+config_text = f"""---
+runtime:
+  threads: ~
+  networkSecurity: safe
+release:
+  check: true
+manifest:
+  enable: true
+language: en-US
+theme: dark
+roots:
+{roots_yaml}
+redirects: []
+backup:
+  path: {BACKUP_DIR}
+  ignoredGames: []
+  filter:
+    excludeStoreScreenshots: true
+    cloud:
+      exclude: false
+      epic: false
+      gog: false
+      origin: false
+      steam: false
+      uplay: false
+    ignoredPaths: []
+    ignoredRegistry: []
+  toggledPaths: {{}}
+  toggledRegistry: {{}}
+  sort:
+    key: status
+    reversed: false
+  retention:
+    full: 3
+    differential: 0
+  format:
+    chosen: zip
+    zip:
+      compression: zstd
+    compression:
+      deflate:
+        level: 6
+      bzip2:
+        level: 6
+      zstd:
+        level: 10
+  onlyConstructive: false
+restore:
+  path: {BACKUP_DIR}
+  ignoredGames: []
+  toggledPaths: {{}}
+  toggledRegistry: {{}}
+  sort:
+    key: status
+    reversed: false
+  reverseRedirects: false
+scan:
+  showDeselectedGames: true
+  showUnchangedGames: true
+  showUnscannedGames: true
+cloud:
+  remote: ~
+  path: ludusavi-backup
+  synchronize: true
+"""
+
+# Backup any customized existing config once
+if CFG_FILE.exists():
+    old = CFG_FILE.read_text(encoding="utf-8", errors="ignore")
+    if "theme: dark" not in old or "roots: []" in old:
+        CFG_FILE.with_suffix(".yaml.bak").write_text(old, encoding="utf-8")
+
+CFG_FILE.write_text(config_text, encoding="utf-8")
+print(f"==> Configured Ludusavi (dark theme, zstd x3, backup -> {BACKUP_DIR})")

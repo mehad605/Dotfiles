@@ -2,10 +2,12 @@
 ^/\.gitignore$
 ^/\.stow-local-ignore$
 ^/system
+^/system-gaming
 ^/windows
 ^/bootstrap\.sh$
 ^/tui_runner\.py$
 ^/install-apps\.sh$
+^/install-gaming\.sh$
 ^/setup-cosmic-rice\.sh$
 ^/\.zshrc\.save$
 ^/README\.md$

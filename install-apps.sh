@@ -64,7 +64,7 @@ APP_PKGS=(
   brave-bin zen-browser-bin
   obsidian keepassxc anki
   vlc vlc-plugins-all mpv yt-dlp
-  qbittorrent proton-vpn-gtk-app protonup-qt
+  qbittorrent proton-vpn-gtk-app
 )
 
 # 4. Core Dev & AI Stack (repo)
@@ -93,7 +93,6 @@ AUR_CORE_PKGS=(
   visual-studio-code-bin
   t3code-nightly-bin
   motrix-bin
-  ludusavi-bin
   cachyos-downgrade-git
 )
 

@@ -17,6 +17,8 @@
 #   ./bootstrap.sh              # Full restore / resume / drift check (launches TUI on TTY)
 #   ./bootstrap.sh --universal  # DE-agnostic universal optimizations ONLY
 #   ./bootstrap.sh --minimal    # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
+#   ./bootstrap.sh --gaming     # Include optional Gamer Setup without prompting
+#   ./bootstrap.sh --no-gaming  # Skip optional Gamer Setup without prompting
 #   ./bootstrap.sh --check      # Read-only drift & status audit (makes zero changes)
 #   ./bootstrap.sh --yes        # Auto-confirm drift repairs without prompting
 #   ./bootstrap.sh --no-tui     # Plain scrolling text output instead of TUI dashboard
@@ -37,6 +39,7 @@ AUTO_YES=0
 RESET_STATE=0
 NO_TUI=0
 DEMO_TUI=0
+GAMING_OPT=""
 RUN_SINGLE_STEP=""
 APP_ARGS=()
 PASS_ARGS=()
@@ -45,6 +48,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --universal)   UNIVERSAL_ONLY=1; PASS_ARGS+=("--universal"); shift ;;
     --minimal)     MINIMAL=1; APP_ARGS+=("--minimal"); PASS_ARGS+=("--minimal"); shift ;;
+    --gaming)      GAMING_OPT="yes"; shift ;;
+    --no-gaming)   GAMING_OPT="no"; shift ;;
     --check)       CHECK_ONLY=1; shift ;;
     --yes|-y)      AUTO_YES=1; shift ;;
     --no-tui)      NO_TUI=1; shift ;;
@@ -110,6 +115,40 @@ if k == "__completed__":
 else:
     d["steps"][k] = "done"
     d["updated_at"] = int(time.time())
+tmp = f.with_suffix(".tmp")
+tmp.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+os.replace(tmp, f)
+PY
+}
+
+state_get_gaming() {
+  python3 - "$STATE_FILE" <<'PY'
+import json, sys
+from pathlib import Path
+f = Path(sys.argv[1])
+if not f.exists(): sys.exit(0)
+try:
+    d = json.loads(f.read_text(encoding="utf-8"))
+    v = d.get("gaming")
+    if v is True: print("yes")
+    elif v is False: print("no")
+except Exception:
+    pass
+PY
+}
+
+state_set_gaming() {
+  local val="$1"
+  python3 - "$STATE_FILE" "$val" <<'PY'
+import json, os, sys
+from pathlib import Path
+f, v = Path(sys.argv[1]), sys.argv[2] == "yes"
+d = {}
+if f.exists():
+    try: d = json.loads(f.read_text(encoding="utf-8"))
+    except Exception: d = {}
+d.setdefault("steps", {})
+d["gaming"] = v
 tmp = f.with_suffix(".tmp")
 tmp.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
 os.replace(tmp, f)
@@ -237,6 +276,8 @@ step_stow() {
     "$DOT/.local/bin/add-wifi" \
     "$DOT/.local/bin/add-wifi-cpu" \
     "$DOT/.local/bin/game-auto-gpu" \
+    "$DOT/.local/bin/ludusavi-configure" \
+    "$DOT/install-gaming.sh" \
     "$DOT/.local/share/cosmic-wallpicker/wallpicker.py" \
     "$DOT/.local/share/cosmic-wallpicker/theme_sync.py" \
     "$DOT/.local/share/cosmic-clip/clip.py" 2>/dev/null || true
@@ -319,16 +360,30 @@ step_brave_config() {
   "$HOME/.local/bin/brave-apply-config" || true
 }
 
+step_gaming() {
+  if command -v pacman >/dev/null 2>&1 && [ -x "$DOT/install-gaming.sh" ]; then
+    DOT="$DOT" "$DOT/install-gaming.sh"
+  else
+    echo "  [info] Gaming meta-installer is tuned for CachyOS/Arch; configuring Ludusavi only."
+    [ -x "$HOME/.local/bin/ludusavi-configure" ] && "$HOME/.local/bin/ludusavi-configure" || true
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # Multi-Run Drift Detection Mode (when initial run already completed OR --check)
 # ---------------------------------------------------------------------------
 run_drift_mode() {
   echo "==> Previous setup completed — checking for uninstalled apps or changed configs..."
 
-  # 1. Missing packages
+  # 1. Missing packages (plus gaming packages if gaming profile was enabled)
   local missing_pkgs=()
   if command -v pacman >/dev/null 2>&1; then
     mapfile -t missing_pkgs < <("$DOT/install-apps.sh" "${APP_ARGS[@]}" --check-missing)
+    if [ "$(state_get_gaming)" = "yes" ] && [ -x "$DOT/install-gaming.sh" ]; then
+      local missing_gaming=()
+      mapfile -t missing_gaming < <(DOT="$DOT" "$DOT/install-gaming.sh" --check-missing)
+      missing_pkgs+=("${missing_gaming[@]}")
+    fi
   fi
 
   # 2. Modified or missing /etc/ configs
@@ -454,6 +509,7 @@ if [ -n "$RUN_SINGLE_STEP" ]; then
     etc_configs)     step_etc_configs ;;
     sys_services)    step_sys_services ;;
     user_and_brave)  step_user_services; step_brave_config ;;
+    gaming)          step_gaming ;;
     *) echo "Unknown step: $RUN_SINGLE_STEP" >&2; exit 1 ;;
   esac
   exit 0
@@ -462,9 +518,38 @@ fi
 echo "==> my-rig Linux Bootstrap | Desktop: ${XDG_CURRENT_DESKTOP:-unknown} | Mode: $MODE_LABEL"
 
 if [ "$CHECK_ONLY" -eq 1 ] || state_is_done "__completed__"; then
+  if [ "$GAMING_OPT" = "yes" ]; then
+    state_set_gaming "yes"
+    if ! state_is_done "gaming"; then
+      step_gaming
+      state_mark_done "gaming"
+    fi
+  elif [ "$GAMING_OPT" = "no" ]; then
+    state_set_gaming "no"
+  fi
   run_drift_mode
   exit 0
 fi
+
+# Resolve optional Gamer Setup choice on first run (saved into checkpoint state)
+SAVED_GAMING="$(state_get_gaming)"
+if [ -n "$GAMING_OPT" ]; then
+  ENABLE_GAMING="$GAMING_OPT"
+elif [ -n "$SAVED_GAMING" ]; then
+  ENABLE_GAMING="$SAVED_GAMING"
+elif [ -t 0 ] && [ "$AUTO_YES" -eq 0 ]; then
+  echo ""
+  read -r -p "🎮 Include optional Gamer Setup (Steam, Heroic, Faugus, Proton-CachyOS, Gamescope, MangoHud, Ludusavi)? [y/N] " g_ans
+  if [[ "$g_ans" =~ ^[yY]([eE][sS])?$ ]]; then
+    ENABLE_GAMING="yes"
+  else
+    ENABLE_GAMING="no"
+  fi
+else
+  ENABLE_GAMING="no"
+fi
+state_set_gaming "$ENABLE_GAMING"
+[ "$ENABLE_GAMING" = "yes" ] && PASS_ARGS+=("--gaming")
 
 # Launch aesthetic TUI dashboard automatically on interactive terminals
 if [ "$NO_TUI" -eq 0 ] && [ -t 1 ] && [ -x "$DOT/tui_runner.py" ] && command -v python3 >/dev/null 2>&1; then
@@ -506,6 +591,9 @@ run_step "parallel_assets" "3/6 Parallel asset fetch (icons, upscaler, wallpaper
 run_step "etc_configs"     "4/6 Installing /etc/ power, mouse, turbo, journald, Btrfs & Brave policies" step_etc_configs
 run_step "sys_services"    "5/6 Enabling system services & timers"             step_sys_services
 run_step "user_and_brave"  "6/6 Enabling user services, timers & Brave defaults" step_user_and_brave
+if [ "$ENABLE_GAMING" = "yes" ]; then
+  run_step "gaming"        "7/7 Optional Gamer Setup (Steam, Heroic, Faugus, Proton-CachyOS, Gamescope, MangoHud, Ludusavi)" step_gaming
+fi
 
 state_mark_done "__completed__"
 echo ""

@@ -1,50 +1,32 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# =============================================================================
+# Hybrid NVIDIA / Integrated Auto-GPU Game Wrapper (`game-auto-gpu`)
+# Usage in Steam / Heroic / Faugus launch options:
+#   game-auto-gpu %command%
+#   MANGOHUD=1 game-auto-gpu %command%
+# =============================================================================
 
 log() {
     echo "$1" | systemd-cat -t game-auto-gpu
 }
 
-verify_var() {
-    local var_name="$1"
-    local expected="$2"
-    local actual
-    actual=$(printenv "$var_name" 2>/dev/null)
-    if [ "$actual" = "$expected" ]; then
-        log "  [OK] $var_name is set to: $actual"
-    else
-        log "  [FAIL] $var_name — expected: '$expected', got: '${actual:-<not set>}'"
-    fi
-}
-
-# Detect mode
-MODE=$(envycontrol --query 2>/dev/null)
-if [ -z "$MODE" ]; then
-    log "[ERROR] Could not detect GPU mode — envycontrol returned nothing"
-    exit 1
-fi
+MODE="$(envycontrol --query 2>/dev/null || echo unknown)"
 log "Detected GPU mode: $MODE"
 
 if [ "$MODE" = "hybrid" ]; then
-    log "--- Applying hybrid mode settings ---"
-
     export __NV_PRIME_RENDER_OFFLOAD=1
-    verify_var "__NV_PRIME_RENDER_OFFLOAD" "1"
-
+    export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
     export __GLX_VENDOR_LIBRARY_NAME=nvidia
-    verify_var "__GLX_VENDOR_LIBRARY_NAME" "nvidia"
-
+    export __VK_LAYER_NV_optimus=NVIDIA_only
     export PROTON_ENABLE_NVAPI=1
-    verify_var "PROTON_ENABLE_NVAPI" "1"
-
+    log "Hybrid NVIDIA PRIME offload + Vulkan NVIDIA_only + NVAPI enabled"
 elif [ "$MODE" = "integrated" ]; then
-    log "--- Applying integrated mode settings ---"
-
     export PROTON_ENABLE_NVAPI=0
-    verify_var "PROTON_ENABLE_NVAPI" "0"
-
-else
-    log "[WARN] Unknown mode '$MODE' — running with no GPU overrides"
+    log "Integrated GPU mode (NVAPI disabled)"
 fi
 
-log "Handing off to: game-performance $*"
-exec game-performance "$@"
+if command -v game-performance >/dev/null 2>&1; then
+    exec game-performance "$@"
+else
+    exec "$@"
+fi
