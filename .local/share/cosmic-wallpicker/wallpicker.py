@@ -36,6 +36,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import (
+    QAction,
     QColor,
     QCursor,
     QFont,
@@ -64,6 +65,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -178,6 +180,8 @@ def load_config() -> dict:
         "skew_px": 42,
         "auto_theme": True,
         "theme_mode": "auto",  # "auto" | "silver" | "charcoal" | "off"
+        "last_category": "All",
+        "last_wallpaper": "",
     }
     try:
         if CONFIG_FILE.exists():
@@ -209,6 +213,22 @@ def get_current_cosmic_wallpaper() -> Optional[str]:
         except Exception:
             pass
     return None
+
+
+def get_current_active_wallpaper() -> Optional[str]:
+    """Read currently displayed wallpaper from awww (covers static, GIF, & animated WebP), falling back to cosmic-bg."""
+    if shutil.which("awww"):
+        try:
+            out = subprocess.check_output(["awww", "query"], stderr=subprocess.DEVNULL, text=True, timeout=1.5)
+            for line in out.splitlines():
+                m = re.search(r"currently displaying:\s*image:\s*(.+)$", line)
+                if m:
+                    cand = m.group(1).strip()
+                    if cand and os.path.exists(cand):
+                        return cand
+        except Exception:
+            pass
+    return get_current_cosmic_wallpaper()
 
 
 def _update_single_bg_file(bg_file: Path, escaped: str) -> bool:
@@ -2373,7 +2393,21 @@ class WallPickerWindow(QWidget):
         self.move(geo.center().x() - w // 2, geo.center().y() - h // 2)
 
         self._build_ui()
-        self._apply_filter(select_path=get_current_cosmic_wallpaper())
+
+        # Restore remembered folder & active wallpaper focus
+        live_wall = get_current_active_wallpaper()
+        saved_wall = self.cfg.get("last_wallpaper", "")
+        saved_cat = self.cfg.get("last_category", "All")
+        target_wall = live_wall or (saved_wall if saved_wall and os.path.exists(saved_wall) else None)
+
+        if saved_cat in (["All"] + self.categories):
+            if not target_wall or saved_cat == "All" or any(
+                it["path"] == target_wall and it["cat"] == saved_cat for it in self.all_items
+            ):
+                self.active_category = saved_cat
+        self.cat_btn.setText(f"Folder: {self.active_category} ▾")
+
+        self._apply_filter(select_path=target_wall)
         self.carousel.setFocus()
 
     def _build_ui(self) -> None:
@@ -2409,10 +2443,10 @@ class WallPickerWindow(QWidget):
         )
         top_bar.addWidget(self.search_input, stretch=3)
 
-        # Category cycle button
-        self.cat_btn = QPushButton("Folder: All")
+        # Category dropdown button (click opens folder picker menu; Tab/Shift+Tab cycles)
+        self.cat_btn = QPushButton("Folder: All ▾")
         self.cat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.cat_btn.clicked.connect(self._cycle_category)
+        self.cat_btn.clicked.connect(lambda _checked=False: self._open_folder_menu())
         self._style_pill(self.cat_btn)
         top_bar.addWidget(self.cat_btn)
 
@@ -2576,12 +2610,58 @@ class WallPickerWindow(QWidget):
         save_config(self.cfg)
         self._update_theme_label()
 
+    def _set_category(self, category: str) -> None:
+        opts = ["All"] + self.categories
+        if category not in opts:
+            category = "All"
+        if category == self.active_category:
+            return
+        self.active_category = category
+        self.cat_btn.setText(f"Folder: {self.active_category} ▾")
+        self._apply_filter(animate_folder=True)
+
     def _cycle_category(self, step: int = 1) -> None:
         opts = ["All"] + self.categories
-        idx = (opts.index(self.active_category) + step) % len(opts) if self.active_category in opts else 0
-        self.active_category = opts[idx]
-        self.cat_btn.setText(f"Folder: {self.active_category}")
-        self._apply_filter(animate_folder=True)
+        idx = (opts.index(self.active_category) + int(step)) % len(opts) if self.active_category in opts else 0
+        self._set_category(opts[idx])
+
+    def _open_folder_menu(self) -> None:
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"""
+            QMenu {{
+                background-color: {M3_HEX['surface_container']};
+                color: {M3_HEX['on_surface']};
+                border: 1.5px solid {M3_HEX['primary']};
+                border-radius: 14px;
+                padding: 6px;
+                font-size: 12.5px;
+            }}
+            QMenu::item {{
+                padding: 7px 18px 7px 14px;
+                border-radius: 9px;
+            }}
+            QMenu::item:selected {{
+                background-color: {M3_HEX['primary']};
+                color: {M3_HEX['on_primary']};
+            }}
+            """
+        )
+        counts: Dict[str, int] = {}
+        for it in self.all_items:
+            counts[it["cat"]] = counts.get(it["cat"], 0) + 1
+
+        for opt in ["All"] + self.categories:
+            cnt = len(self.all_items) if opt == "All" else counts.get(opt, 0)
+            prefix = "✓  " if opt == self.active_category else "    "
+            act = QAction(f"{prefix}{opt}  ({cnt})", menu)
+            act.triggered.connect(lambda _checked=False, c=opt: self._set_category(c))
+            menu.addAction(act)
+
+        pos = self.cat_btn.mapToGlobal(self.cat_btn.rect().bottomLeft())
+        pos.setY(pos.y() + 6)
+        menu.exec(pos)
+        self.carousel.setFocus()
 
     def _apply_filter(self, select_path: Optional[str] = None, animate_folder: bool = False) -> None:
         q = self.search_input.text().strip().lower()
@@ -2632,7 +2712,7 @@ class WallPickerWindow(QWidget):
         self.all_items, self.categories = scan_wallpapers(self.wall_dir)
         if self.active_category != "All" and self.active_category not in self.categories:
             self.active_category = "All"
-            self.cat_btn.setText("Folder: All")
+            self.cat_btn.setText("Folder: All ▾")
         self._apply_filter()
 
     def _toggle_help(self) -> None:
@@ -2678,6 +2758,9 @@ class WallPickerWindow(QWidget):
 
     def _apply_wallpaper(self, item: dict) -> None:
         self.carousel._stop_active_movie()
+        self.cfg["last_category"] = self.active_category
+        self.cfg["last_wallpaper"] = item["path"]
+        save_config(self.cfg)
         self.hide()
         QApplication.processEvents()
         is_anim = is_animated_image(item["path"])
