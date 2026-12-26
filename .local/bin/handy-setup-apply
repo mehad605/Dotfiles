@@ -179,9 +179,10 @@ def apply_settings() -> None:
     s.setdefault("autostart_enabled", False)  # managed cleanly via ~/.config/autostart/handy.desktop
     s.setdefault("show_tray_icon", True)
     s.setdefault("overlay_position", "bottom")
+    s["overlay_style"] = "live"  # Live floating pill showing real-time words as you speak
     s.setdefault("push_to_talk", False)
     s.setdefault("shortcut_activation", "toggle")
-    s.setdefault("audio_feedback", True)
+    s["audio_feedback"] = True   # Crisp start/stop chime on Alt+Space
     s.setdefault("post_process_enabled", False)
 
     # Pre-configure Google Gemini inside the Custom provider slot (OpenAI/Groq/Anthropic are already built-in!)
