@@ -187,8 +187,8 @@ bindkey "^[[3~" delete-char         # Delete
 # =============================================================================
 # ENVIRONMENT VARIABLES
 # =============================================================================
-export EDITOR=vim
-export VISUAL=vim
+export EDITOR=micro
+export VISUAL=micro
 export TERMINAL=kitty
 export CHROME_EXECUTABLE=brave
 export PAGER=less

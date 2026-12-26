@@ -289,6 +289,7 @@ expected_user_units() {
     cliphist-text.service \
     cliphist-image.service \
     ydotool.service
+  command -v psd >/dev/null 2>&1 && printf '%s\n' psd.service
 }
 
 step_sys_services() {

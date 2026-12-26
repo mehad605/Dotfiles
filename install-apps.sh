@@ -41,10 +41,10 @@ done
 # 1. Core CLI, Shell & System Utilities (official/CachyOS repos)
 CORE_PKGS=(
   stow git github-cli curl wget rsync rclone unzip unrar
-  zsh zsh-completions eza bat fzf ripgrep zoxide
-  btop nvtop duf ncdu fastfetch micro nano
-  pacman-contrib btrfs-assistant snapper duperemove ufw
-  networkmanager upower powertop thermald cpupower
+  zsh zsh-completions eza bat fzf ripgrep zoxide jq imagemagick
+  btop duf ncdu fastfetch micro nano
+  pacman-contrib rate-mirrors btrfs-assistant snapper duperemove ufw
+  networkmanager upower powertop thermald cpupower profile-sync-daemon
   python python-pyqt6 python-pillow qt6-wayland uv
 )
 
