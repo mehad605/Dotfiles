@@ -358,6 +358,9 @@ step_user_services() {
 
 step_brave_config() {
   "$HOME/.local/bin/brave-apply-config" || true
+  if command -v obs >/dev/null 2>&1 && [ -x "$HOME/.local/bin/obs-setup-apply" ]; then
+    "$HOME/.local/bin/obs-setup-apply" || true
+  fi
 }
 
 step_gaming() {

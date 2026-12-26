@@ -78,6 +78,9 @@ DEV_PKGS=(
 HEAVY_REPO_PKGS=(
   libreoffice-still
   obs-studio-browser
+  obs-vkcapture
+  obs-pipewire-audio-capture
+  gpu-screen-recorder
 )
 
 # 6. Optional ASUS Laptop Tools (only if present in repos & ASUS hardware)

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Open Recordings folder in file manager or list recent clips (--list).
+
+set -euo pipefail
+
+if [ -d "$HOME/Shared_Storage/Videos/Recordings" ]; then
+  REC_DIR="$HOME/Shared_Storage/Videos/Recordings"
+else
+  REC_DIR="$(xdg-user-dir VIDEOS 2>/dev/null || echo "$HOME/Videos")/Recordings"
+fi
+mkdir -p "$REC_DIR"
+
+if [ "${1:-}" = "--list" ] || [ "${1:-}" = "-l" ]; then
+  echo "==> Recordings in $REC_DIR:"
+  ls -lht "$REC_DIR" | head -n 20
+  exit 0
+fi
+
+nohup xdg-open "$REC_DIR" >/dev/null 2>&1 &
+echo "==> Opened $REC_DIR"

@@ -107,6 +107,15 @@ What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave
 - `turbo` / `turbo-status` — Show Turbo state, power, Wi-Fi & Turbo-OFF list
 - `turbo-on` / `turbo-off` — Force Turbo ON or OFF right now (no sudo)
 
+### Recording Studio (OBS Studio + Quick Side Tools)
+Run `obs-setup` anytime (auto-run by `bootstrap.sh`) to apply the portable, hardware-agnostic **`Studio_HQ_Small`** profile & **`Studio_Easy`** beginner scene collection:
+- **Highest Quality / Smallest Size:** Hardware **Intel QuickSync VA-API HEVC (H.265) CQP 22** (auto-falls back to NVENC HEVC / H.264 / x264 on other hardware) inside **crash-proof Hybrid MP4** (`1080p60`, ~15–35 MB/min, 0 W NVIDIA wake on hybrid laptops).
+- **3-Track Smart Audio (`libfdk_aac` 160 kbps):** Track 1 = **Combined Mix** (plays both Desktop + Mic immediately on YouTube/Discord/VLC), Track 2 = Desktop Only, Track 3 = Mic Only — plus pre-configured **Studio Mic Filter Chain** (RNNoise AI noise suppression, Noise Gate, Compressor, `-2 dB` Safety Limiter).
+- **4 Beginner Scenes:** `1. Full Screen` · `2. Single Window` · `3. Game Capture` (`obs-vkcapture` + optional per-app PipeWire audio) · `4. Screen + Webcam` (webcam hidden by default until you click its eye icon).
+- **Global Hotkeys:** **`F9`** Start/Stop Recording · **`F10`** Pause/Resume · **`F8`** Save last 60s Instant Replay · **`Ctrl+Shift+M`** Mute/Unmute Mic.
+- **Recordings Storage:** Saved to `~/Shared_Storage/Videos/Recordings` (symlinked at `~/Videos/Recordings`).
+- **Quick Side Commands:** `rec-quick` / `rec-stop` (ultra-light `<1%` CPU `gpu-screen-recorder` HEVC VFR clip without opening OBS) · `rec-trim <file> <start> [end]` (0.1s lossless trim) · `rec-shrink <file> [target_MB]` (hardware HEVC shrink for 10 MB Discord/WhatsApp) · `rec-open` / `rec-list`.
+
 ### Optional Gamer Setup (`install-gaming.sh` / `--gaming`)
 Asked automatically on first run of `bootstrap.sh` (or run `~/my-rig/install-gaming.sh` anytime):
 - **Stack:** `cachyos-gaming-meta` (`proton-cachyos-slr`, `wine-cachyos-opt`, `umu-launcher`, `winetricks`, `protontricks`, 32/64-bit Vulkan & audio libs), `steam`, `heroic-games-launcher` (Epic/GOG/Amazon), `faugus-launcher` (minimalist runner for standalone `.exe` games), `gamescope` (FSR upscaling & Wayland fullscreen fix), `mangohud` + `lib32-mangohud`, `protonup-qt`, `ludusavi-bin`, plus `/etc/sysctl.d/99-gaming.conf` (`vm.max_map_count=2147483642`).

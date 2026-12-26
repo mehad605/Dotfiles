@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# =============================================================================
+# rec-quick — Instant Ultra-Light Hardware HEVC Screen Recorder (No OBS Needed)
+# Uses gpu-screen-recorder (<1% CPU, VFR = tiny files, crash-safe MP4).
+#
+# Usage:
+#   rec-quick             # Start recording (Wayland portal picker; Desktop + Mic audio)
+#   rec-quick --no-mic    # Start recording with Desktop audio only
+#   rec-quick stop        # Stop a background/running rec-quick cleanly
+# =============================================================================
+
+set -euo pipefail
+
+PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/rec-quick.pid"
+OUT_FILE_TRACK="${XDG_RUNTIME_DIR:-/tmp}/rec-quick.last"
+
+get_rec_dir() {
+  if [ -d "$HOME/Shared_Storage" ]; then
+    mkdir -p "$HOME/Shared_Storage/Videos/Recordings"
+    echo "$HOME/Shared_Storage/Videos/Recordings"
+  else
+    local vdir
+    vdir="$(xdg-user-dir VIDEOS 2>/dev/null || echo "$HOME/Videos")/Recordings"
+    mkdir -p "$vdir"
+    echo "$vdir"
+  fi
+}
+
+if [ "${1:-}" = "stop" ]; then
+  if [ -f "$PID_FILE" ]; then
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill -INT "$pid"
+      for _ in $(seq 1 30); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      rm -f "$PID_FILE"
+      last="$(cat "$OUT_FILE_TRACK" 2>/dev/null || true)"
+      if [ -n "$last" ] && [ -f "$last" ]; then
+        echo "==> Saved recording: $last ($(du -h "$last" | awk '{print $1}'))"
+      else
+        echo "==> Stopped recording."
+      fi
+      exit 0
+    fi
+  fi
+  echo "No active rec-quick recording found."
+  exit 0
+fi
+
+if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
+  echo "gpu-screen-recorder is not installed. Run: sudo pacman -S gpu-screen-recorder" >&2
+  exit 1
+fi
+
+MIC=1
+[ "${1:-}" = "--no-mic" ] && MIC=0
+
+REC_DIR="$(get_rec_dir)"
+OUT="$REC_DIR/Quick_$(date +%Y-%m-%d_%H-%M-%S).mp4"
+TOKEN_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/gsr-portal-token"
+mkdir -p "$(dirname "$TOKEN_FILE")"
+
+AUDIO_ARGS=(-a "default_output")
+if [ "$MIC" -eq 1 ]; then
+  AUDIO_ARGS=(-a "default_output|default_input")
+fi
+
+echo "==> Starting ultra-light HEVC recording..."
+echo "    Output : $OUT"
+echo "    Stop   : Press Ctrl+C here (or run 'rec-stop' from another terminal)"
+
+echo "$OUT" > "$OUT_FILE_TRACK"
+trap 'rm -f "$PID_FILE"' EXIT
+
+gpu-screen-recorder \
+  -w portal \
+  -restore-portal-session yes \
+  -portal-session-token-filepath "$TOKEN_FILE" \
+  -f 60 \
+  -fm vfr \
+  -k hevc \
+  -q very_high \
+  -ac aac \
+  -ab 160 \
+  -c mp4 \
+  "${AUDIO_ARGS[@]}" \
+  -o "$OUT" &
+GSR_PID=$!
+echo "$GSR_PID" > "$PID_FILE"
+wait "$GSR_PID" || true
+rm -f "$PID_FILE"
+
+if [ -f "$OUT" ]; then
+  echo "==> Saved: $OUT ($(du -h "$OUT" | awk '{print $1}'))"
+fi

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# =============================================================================
+# rec-trim — Instant Lossless Video Trimmer (0.1s, Zero Quality Loss)
+# Uses ffmpeg stream copy (-c copy) so it never re-encodes.
+#
+# Usage:
+#   rec-trim <video.mp4> <start> [end]
+# Examples:
+#   rec-trim clip.mp4 00:05 01:20    # Keep 00:05 -> 01:20
+#   rec-trim clip.mp4 12 45          # Keep 12s -> 45s
+#   rec-trim clip.mp4 00:10          # Cut first 10s, keep to end
+# =============================================================================
+
+set -euo pipefail
+
+if [ $# -lt 2 ]; then
+  echo "Usage: rec-trim <video_file> <start_time> [end_time]"
+  echo "Example: rec-trim clip.mp4 00:05 01:20"
+  exit 1
+fi
+
+SRC="$1"
+START="$2"
+END="${3:-}"
+
+if [ ! -f "$SRC" ]; then
+  echo "File not found: $SRC" >&2
+  exit 1
+fi
+
+BASE="${SRC%.*}"
+EXT="${SRC##*.}"
+OUT="${BASE}_trimmed.${EXT}"
+
+ARGS=(-hide_banner -loglevel warning -ss "$START")
+[ -n "$END" ] && ARGS+=(-to "$END")
+ARGS+=(-i "$SRC" -map 0 -c copy -movflags +faststart -y "$OUT")
+
+ffmpeg "${ARGS[@]}"
+echo "==> Trimmed (lossless): $OUT ($(du -h "$OUT" | awk '{print $1}'))"

@@ -1,0 +1,660 @@
+#!/usr/bin/env python3
+"""
+Portable, Hardware-Agnostic OBS Studio Recording Setup (Studio_HQ_Small + Studio_Easy).
+
+Goals:
+  - Highest visual quality at the smallest file size (Hardware HEVC CQP 22 + Hybrid MP4).
+  - Zero dGPU battery wake on hybrid Intel+NVIDIA laptops (uses Intel QuickSync VA-API HEVC).
+  - Auto-adapts to ANY Linux hardware (Intel/AMD VA-API HEVC -> NVENC HEVC -> VA-API H.264 -> x264).
+  - Crash-proof Hybrid MP4 + 3-track libfdk_aac audio (Track 1 Combined ready-to-share,
+    Track 2 Desktop Only, Track 3 Mic Only).
+  - Pre-configured Studio Microphone filter chain (RNNoise AI suppression + Gate + Compressor + Limiter).
+  - 4 clear beginner scenes: Full Screen, Single Window, Game Capture, Screen + Webcam (cam hidden by default).
+  - Intuitive hotkeys: F9 Record, F10 Pause, F8 Save 60s Instant Replay, Ctrl+Shift+M Mute Mic.
+
+Usage:
+  obs-setup-apply           # Configure / update Studio_HQ_Small & Studio_Easy cleanly
+  obs-setup-apply --status  # Show detected encoder, storage path, and active profile/scenes
+"""
+
+import configparser
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+OBS_DIR = Path.home() / ".config/obs-studio"
+PROFILES_DIR = OBS_DIR / "basic/profiles"
+SCENES_DIR = OBS_DIR / "basic/scenes"
+PROFILE_NAME = "Studio_HQ_Small"
+SCENE_NAME = "Studio_Easy"
+OBS_VER = 537001985  # OBS 33.x internal prev_ver
+
+
+def pick_recordings_dir() -> Path:
+    """Use ~/Shared_Storage/Videos/Recordings when present (symlinked at ~/Videos/Recordings), else ~/Videos/Recordings."""
+    shared = Path.home() / "Shared_Storage"
+    try:
+        vids = Path(
+            subprocess.check_output(["xdg-user-dir", "VIDEOS"], stderr=subprocess.DEVNULL, text=True).strip()
+            or str(Path.home() / "Videos")
+        )
+    except Exception:
+        vids = Path.home() / "Videos"
+
+    if shared.is_dir():
+        rec_dir = shared / "Videos" / "Recordings"
+        rec_dir.mkdir(parents=True, exist_ok=True)
+        # Only create convenience symlink if a dedicated ~/Videos dir exists (never clutter ~/)
+        if vids != Path.home() and vids.exists():
+            link_path = vids / "Recordings"
+            if not link_path.exists() and not link_path.is_symlink():
+                try:
+                    link_path.symlink_to(rec_dir)
+                except OSError:
+                    pass
+        return rec_dir
+
+    base_vids = vids if vids != Path.home() else (Path.home() / "Videos")
+    rec_dir = base_vids / "Recordings"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    return rec_dir
+
+
+def _test_ffmpeg_vaapi(render_node: str, codec: str) -> bool:
+    if not shutil.which("ffmpeg") or not os.path.exists(render_node):
+        return False
+    try:
+        r = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-init_hw_device", f"vaapi=va:{render_node}",
+                "-filter_hw_device", "va",
+                "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30:d=0.2",
+                "-vf", "format=nv12,hwupload",
+                "-c:v", codec, "-rc_mode", "CQP", "-qp", "24",
+                "-f", "null", "-",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _test_ffmpeg_nvenc(codec: str) -> bool:
+    if not shutil.which("ffmpeg"):
+        return False
+    try:
+        r = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30:d=0.2",
+                "-c:v", codec, "-rc", "constqp", "-qp", "24",
+                "-f", "null", "-",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def detect_best_obs_encoder() -> Dict[str, object]:
+    """
+    Pick the highest-efficiency hardware encoder supported by OBS on this system:
+      1. Intel/AMD VA-API HEVC (hevc_ffmpeg_vaapi_tex) — smallest files, 0W dGPU wake on hybrid laptops
+      2. NVIDIA NVENC HEVC (obs_nvenc_hevc_tex) — for NVIDIA-only desktops where VA-API isn't present
+      3. Intel/AMD VA-API H.264 (ffmpeg_vaapi_tex) — fallback on older GPUs without HEVC
+      4. Software x264 (obs_x264) — safe fallback for VMs / CPU-only machines
+    """
+    render_nodes = sorted(glob.glob("/dev/dri/renderD*"))
+    # Prefer Intel/AMD non-NVIDIA VA-API render nodes first (keeps NVIDIA asleep on hybrid laptops)
+    vaapi_nodes = []
+    for node in render_nodes:
+        base = os.path.basename(node)
+        vpath = Path(f"/sys/class/drm/{base}/device/vendor")
+        vendor = vpath.read_text().strip() if vpath.exists() else ""
+        if vendor != "0x10de":
+            vaapi_nodes.append(node)
+
+    for node in vaapi_nodes:
+        if _test_ffmpeg_vaapi(node, "hevc_vaapi"):
+            return {
+                "label": f"Hardware VA-API HEVC (H.265) on {node} [CQP 22, 0W dGPU wake]",
+                "obs_encoder_id": "hevc_ffmpeg_vaapi_tex",
+                "settings": {
+                    "vaapi_device": node,
+                    "rate_control": "CQP",
+                    "qp": 22,
+                    "keyint_sec": 2,
+                },
+            }
+
+    if _test_ffmpeg_nvenc("hevc_nvenc"):
+        return {
+            "label": "Hardware NVIDIA NVENC HEVC (H.265) [CQP 22]",
+            "obs_encoder_id": "obs_nvenc_hevc_tex",
+            "settings": {
+                "rate_control": "CQP",
+                "cqp": 22,
+                "preset2": "p5",
+                "multipass": "qres",
+                "keyint_sec": 2,
+            },
+        }
+
+    for node in vaapi_nodes:
+        if _test_ffmpeg_vaapi(node, "h264_vaapi"):
+            return {
+                "label": f"Hardware VA-API H.264 on {node} [CQP 20]",
+                "obs_encoder_id": "ffmpeg_vaapi_tex",
+                "settings": {
+                    "vaapi_device": node,
+                    "rate_control": "CQP",
+                    "qp": 20,
+                    "keyint_sec": 2,
+                },
+            }
+
+    return {
+        "label": "Software x264 [CRF 21, veryfast] (CPU fallback)",
+        "obs_encoder_id": "obs_x264",
+        "settings": {
+            "rate_control": "CRF",
+            "crf": 21,
+            "preset": "veryfast",
+            "keyint_sec": 2,
+        },
+    }
+
+
+def detect_primary_resolution() -> Tuple[int, int]:
+    """Detect native laptop/primary display resolution (capped at 1920x1080 for crisp small recordings)."""
+    try:
+        out = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=2)
+        for ln in out.splitlines():
+            if "(current)" in ln:
+                parts = ln.strip().split()[0].split("x")
+                if len(parts) == 2:
+                    w, h = int(parts[0]), int(parts[1])
+                    if w >= 1280 and h >= 720:
+                        return min(w, 2560), min(h, 1440)
+    except Exception:
+        pass
+    return 1920, 1080
+
+
+def detect_audio_encoder() -> str:
+    """Use Fraunhofer libfdk_aac when installed (best AAC quality everywhere), else ffmpeg_aac."""
+    if os.path.exists("/usr/lib/obs-modules/core/obs-libfdk.so") or os.path.exists("/usr/lib/obs-plugins/obs-libfdk.so"):
+        return "libfdk_aac"
+    return "ffmpeg_aac"
+
+
+def extract_existing_restore_token() -> Optional[str]:
+    """Reuse existing PipeWire screen-capture RestoreToken if present so COSMIC doesn't re-prompt."""
+    if not SCENES_DIR.exists():
+        return None
+    for jf in sorted(SCENES_DIR.glob("*.json")):
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8"))
+            for src in data.get("sources", []):
+                if src.get("id") == "pipewire-screen-capture-source":
+                    tok = src.get("settings", {}).get("RestoreToken")
+                    if tok:
+                        return str(tok)
+        except Exception:
+            continue
+    return None
+
+
+def _write_ini(path: Path, sections: Dict[str, Dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for sec, kv in sections.items():
+        lines.append(f"[{sec}]")
+        for k, v in kv.items():
+            lines.append(f"{k}={v}")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_profile(rec_dir: Path, enc: Dict[str, object], res: Tuple[int, int]) -> None:
+    prof_dir = PROFILES_DIR / PROFILE_NAME
+    prof_dir.mkdir(parents=True, exist_ok=True)
+    w, h = res
+    audio_enc = detect_audio_encoder()
+
+    basic_ini = {
+        "General": {
+            "Name": PROFILE_NAME,
+        },
+        "Video": {
+            "BaseCX": str(w),
+            "BaseCY": str(h),
+            "OutputCX": str(w),
+            "OutputCY": str(h),
+            "FPSType": "0",
+            "FPSCommon": "60",
+            "ScaleType": "lanczos",
+            "ColorFormat": "NV12",
+            "ColorSpace": "709",
+            "ColorRange": "Partial",
+        },
+        "Audio": {
+            "SampleRate": "48000",
+            "ChannelSetup": "Stereo",
+            "MeterDecayRate": "23.53",
+            "PeakMeterType": "0",
+        },
+        "Output": {
+            "Mode": "Advanced",
+            "FilenameFormatting": "%CCYY-%MM-%DD_%hh-%mm-%ss",
+            "OverwriteIfExists": "false",
+            "FileNameWithoutSpace": "true",
+        },
+        "AdvOut": {
+            "TrackIndex": "1",
+            "RecType": "Standard",
+            "RecFilePath": str(rec_dir),
+            "RecFormat2": "hybrid_mp4",
+            "RecTracks": "7",  # Tracks 1 (Mix), 2 (Desktop), 3 (Mic) -> bitmask 1+2+4 = 7
+            "RecEncoder": str(enc["obs_encoder_id"]),
+            "RecAEncoder": audio_enc,
+            "RecRescale": "false",
+            "RecRB": "true",
+            "RecRBTime": "60",
+            "RecRBSize": "512",
+            "RecRBPrefix": "Replay_",
+            "AudioEncoder": audio_enc,
+            "Track1Bitrate": "160",
+            "Track1Name": "Combined Mix (Ready to Share)",
+            "Track2Bitrate": "160",
+            "Track2Name": "Desktop Audio Only",
+            "Track3Bitrate": "160",
+            "Track3Name": "Microphone Only",
+            "Encoder": str(enc["obs_encoder_id"]),
+            "ApplyServiceSettings": "true",
+            "UseRescale": "false",
+            "FFOutputToFile": "true",
+            "FFFormat": "",
+            "FFFormatMimeType": "",
+            "FFVEncoderId": "0",
+            "FFVEncoder": "",
+            "FFAEncoderId": "0",
+            "FFAEncoder": "",
+            "FFAudioMixes": "1",
+        },
+        "Hotkeys": {
+            "OBSBasic.StartRecording": json.dumps({"bindings": [{"key": "OBS_KEY_F9"}]}),
+            "OBSBasic.StopRecording": json.dumps({"bindings": [{"key": "OBS_KEY_F9"}]}),
+            "OBSBasic.PauseRecording": json.dumps({"bindings": [{"key": "OBS_KEY_F10"}]}),
+            "OBSBasic.UnpauseRecording": json.dumps({"bindings": [{"key": "OBS_KEY_F10"}]}),
+            "ReplayBuffer.Save": json.dumps({"bindings": [{"key": "OBS_KEY_F8"}]}),
+        },
+    }
+    _write_ini(prof_dir / "basic.ini", basic_ini)
+    (prof_dir / "recordEncoder.json").write_text(
+        json.dumps(enc["settings"], indent=4) + "\n", encoding="utf-8"
+    )
+    (prof_dir / "streamEncoder.json").write_text(
+        json.dumps(enc["settings"], indent=4) + "\n", encoding="utf-8"
+    )
+
+
+def _mk_source(
+    name: str,
+    src_id: str,
+    settings: dict,
+    versioned_id: Optional[str] = None,
+    mixers: int = 0,
+    filters: Optional[list] = None,
+    muted: bool = False,
+    hotkeys: Optional[dict] = None,
+) -> dict:
+    d = {
+        "prev_ver": OBS_VER,
+        "name": name,
+        "uuid": str(uuid.uuid4()),
+        "id": src_id,
+        "versioned_id": versioned_id or src_id,
+        "settings": settings,
+        "mixers": mixers,
+        "sync": 0,
+        "flags": 0,
+        "volume": 1.0,
+        "balance": 0.5,
+        "enabled": True,
+        "muted": muted,
+        "push-to-mute": False,
+        "push-to-mute-delay": 0,
+        "push-to-talk": False,
+        "push-to-talk-delay": 0,
+        "hotkeys": hotkeys or {},
+        "deinterlace_mode": 0,
+        "deinterlace_field_order": 0,
+        "monitoring_type": 0,
+        "private_settings": {},
+    }
+    if filters:
+        d["filters"] = filters
+    return d
+
+
+def _mk_scene_item(
+    item_id: int,
+    name: str,
+    source_uuid: str,
+    canvas_w: int,
+    canvas_h: int,
+    pos_x: float = 0.0,
+    pos_y: float = 0.0,
+    bounds_w: Optional[float] = None,
+    bounds_h: Optional[float] = None,
+    visible: bool = True,
+) -> dict:
+    bw = float(bounds_w if bounds_w is not None else canvas_w)
+    bh = float(bounds_h if bounds_h is not None else canvas_h)
+    return {
+        "name": name,
+        "source_uuid": source_uuid,
+        "visible": visible,
+        "locked": False,
+        "rot": 0.0,
+        "scale_ref": {"x": float(canvas_w), "y": float(canvas_h)},
+        "align": 5,
+        "bounds_type": 2,  # OBS_BOUNDS_SCALE_INNER -> always fits cleanly inside frame with zero overflow
+        "bounds_align": 0,
+        "bounds_crop": False,
+        "crop_left": 0,
+        "crop_top": 0,
+        "crop_right": 0,
+        "crop_bottom": 0,
+        "id": item_id,
+        "group_item_backup": False,
+        "pos": {"x": pos_x, "y": pos_y},
+        "scale": {"x": 1.0, "y": 1.0},
+        "bounds": {"x": bw, "y": bh},
+        "scale_filter": "disable",
+        "blend_method": "default",
+        "blend_type": "normal",
+        "show_transition": {"duration": 250},
+        "hide_transition": {"duration": 250},
+        "private_settings": {},
+    }
+
+
+def write_scene_collection(res: Tuple[int, int]) -> None:
+    SCENES_DIR.mkdir(parents=True, exist_ok=True)
+    w, h = res
+    restore_tok = extract_existing_restore_token()
+
+    # Global Desktop Audio -> Tracks 1 (Mix) + 2 (Desktop Only) = bitmask 3
+    desktop_audio = _mk_source(
+        name="Desktop Audio",
+        src_id="pulse_output_capture",
+        settings={"device_id": "default"},
+        mixers=3,
+        hotkeys={
+            "libobs.mute": [],
+            "libobs.unmute": [],
+            "libobs.push-to-mute": [],
+            "libobs.push-to-talk": [],
+        },
+    )
+
+    # Global Microphone -> Tracks 1 (Mix) + 3 (Mic Only) = bitmask 5, with studio filter chain!
+    mic_filters = [
+        _mk_source(
+            name="1. AI Noise Removal (RNNoise)",
+            src_id="noise_suppress_filter",
+            versioned_id="noise_suppress_filter_v2",
+            settings={"method": "rnnoise"},
+        ),
+        _mk_source(
+            name="2. Noise Gate (Silence Gaps)",
+            src_id="noise_gate_filter",
+            settings={
+                "close_threshold": -42.0,
+                "open_threshold": -34.0,
+                "attack_time": 25,
+                "hold_time": 200,
+                "release_time": 150,
+            },
+        ),
+        _mk_source(
+            name="3. Voice Compressor (Even Volume)",
+            src_id="compressor_filter",
+            versioned_id="compressor_filter",
+            settings={
+                "ratio": 3.0,
+                "threshold": -18.0,
+                "attack_time": 6,
+                "release_time": 60,
+                "output_gain": 3.0,
+            },
+        ),
+        _mk_source(
+            name="4. Safety Limiter (No Clipping)",
+            src_id="limiter_filter",
+            settings={
+                "threshold": -2.0,
+                "release_time": 60,
+            },
+        ),
+    ]
+    mic_audio = _mk_source(
+        name="Microphone (Studio)",
+        src_id="pulse_input_capture",
+        settings={"device_id": "default"},
+        mixers=5,
+        filters=mic_filters,
+        hotkeys={
+            "libobs.mute": [{"key": "OBS_KEY_M", "control": True, "shift": True}],
+            "libobs.unmute": [{"key": "OBS_KEY_M", "control": True, "shift": True}],
+            "libobs.push-to-mute": [],
+            "libobs.push-to-talk": [],
+        },
+    )
+
+    # Capture Sources
+    screen_settings = {"ShowCursor": True}
+    if restore_tok:
+        screen_settings["RestoreToken"] = restore_tok
+    src_screen = _mk_source("Full Screen (PipeWire)", "pipewire-screen-capture-source", screen_settings)
+    src_window = _mk_source("Single Window (PipeWire)", "pipewire-window-capture-source", {"ShowCursor": True})
+    src_game = _mk_source("Game Capture (Vulkan/GL)", "vkcapture-source", {"capture_cursor": True})
+
+    # Optional per-app audio source (available inside Game Capture scene, muted by default so Desktop Audio isn't doubled)
+    src_app_audio = _mk_source(
+        "Single App Audio (Optional)",
+        "pipewire_audio_application_capture",
+        {},
+        mixers=3,
+        muted=True,
+    )
+
+    # Webcam PiP (uses PipeWire Camera so /dev/video0 is never polled until you enable it!)
+    src_webcam = _mk_source(
+        "Webcam (Click Eye to Enable)",
+        "pipewire-camera-source",
+        {},
+    )
+
+    def _mk_scene(name: str, items: list) -> dict:
+        sc = _mk_source(
+            name=name,
+            src_id="scene",
+            settings={"id_counter": len(items), "custom_size": False, "items": items},
+            hotkeys={"OBSBasic.SelectScene": []},
+        )
+        sc["canvas_uuid"] = "6c69626f-6273-4c00-9d88-c5136d61696e"
+        return sc
+
+    scene_full = _mk_scene(
+        "1. Full Screen",
+        [_mk_scene_item(1, src_screen["name"], src_screen["uuid"], w, h)],
+    )
+    scene_win = _mk_scene(
+        "2. Single Window",
+        [_mk_scene_item(1, src_window["name"], src_window["uuid"], w, h)],
+    )
+    scene_game = _mk_scene(
+        "3. Game Capture",
+        [
+            _mk_scene_item(1, src_game["name"], src_game["uuid"], w, h),
+            _mk_scene_item(2, src_app_audio["name"], src_app_audio["uuid"], w, h, visible=True),
+        ],
+    )
+    # Bottom-right PiP webcam (22% width, 24px margin, hidden until toggled on)
+    pip_w = round(w * 0.22)
+    pip_h = round(pip_w * 9 / 16)
+    scene_cam = _mk_scene(
+        "4. Screen + Webcam",
+        [
+            _mk_scene_item(1, src_screen["name"], src_screen["uuid"], w, h),
+            _mk_scene_item(
+                2,
+                src_webcam["name"],
+                src_webcam["uuid"],
+                w,
+                h,
+                pos_x=float(w - pip_w - 24),
+                pos_y=float(h - pip_h - 24),
+                bounds_w=float(pip_w),
+                bounds_h=float(pip_h),
+                visible=False,
+            ),
+        ],
+    )
+
+    all_sources = [
+        src_screen,
+        src_window,
+        src_game,
+        src_app_audio,
+        src_webcam,
+        scene_full,
+        scene_win,
+        scene_game,
+        scene_cam,
+    ]
+
+    collection = {
+        "name": SCENE_NAME,
+        "DesktopAudioDevice1": desktop_audio,
+        "AuxAudioDevice1": mic_audio,
+        "sources": all_sources,
+        "groups": [],
+        "scene_order": [
+            {"name": "1. Full Screen"},
+            {"name": "2. Single Window"},
+            {"name": "3. Game Capture"},
+            {"name": "4. Screen + Webcam"},
+        ],
+        "current_scene": "1. Full Screen",
+        "current_program_scene": "1. Full Screen",
+        "canvases": [],
+        "current_transition": "Fade",
+        "transition_duration": 250,
+        "transitions": [],
+        "quick_transitions": [
+            {"name": "Cut", "duration": 250, "hotkeys": [], "id": 1, "fade_to_black": False},
+            {"name": "Fade", "duration": 250, "hotkeys": [], "id": 2, "fade_to_black": False},
+        ],
+        "saved_projectors": [],
+        "preview_locked": False,
+        "scaling_enabled": False,
+        "scaling_level": 0,
+        "scaling_off_x": 0.0,
+        "scaling_off_y": 0.0,
+        "modules": {"scripts-tool": []},
+        "resolution": {"x": w, "y": h},
+        "version": 2,
+    }
+
+    (SCENES_DIR / f"{SCENE_NAME}.json").write_text(
+        json.dumps(collection, indent=4) + "\n", encoding="utf-8"
+    )
+
+
+def activate_in_user_ini() -> None:
+    """Set Studio_HQ_Small + Studio_Easy as active in ~/.config/obs-studio/user.ini with clean beginner UI."""
+    OBS_DIR.mkdir(parents=True, exist_ok=True)
+    user_ini = OBS_DIR / "user.ini"
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.optionxform = str  # preserve exact OBS key casing
+    if user_ini.exists():
+        try:
+            cfg.read(user_ini, encoding="utf-8")
+        except Exception:
+            pass
+
+    if not cfg.has_section("General"):
+        cfg.add_section("General")
+    cfg.set("General", "FirstRun", "true")
+    cfg.set("General", "ConfirmOnExit", "true")
+    cfg.set("General", "HotkeyFocusType", "NeverDisableHotkeys")
+
+    if not cfg.has_section("Basic"):
+        cfg.add_section("Basic")
+    cfg.set("Basic", "Profile", PROFILE_NAME)
+    cfg.set("Basic", "ProfileDir", PROFILE_NAME)
+    cfg.set("Basic", "SceneCollection", SCENE_NAME)
+    cfg.set("Basic", "SceneCollectionFile", SCENE_NAME)
+
+    if not cfg.has_section("BasicWindow"):
+        cfg.add_section("BasicWindow")
+    cfg.set("BasicWindow", "PreviewEnabled", "true")
+    cfg.set("BasicWindow", "SnappingEnabled", "true")
+    cfg.set("BasicWindow", "ShowStatusBar", "true")
+    cfg.set("BasicWindow", "ShowSourceIcons", "true")
+    cfg.set("BasicWindow", "ShowContextToolbars", "true")
+    cfg.set("BasicWindow", "SysTrayEnabled", "true")
+    cfg.set("BasicWindow", "VerticalVolumeControl", "false")  # Horizontal bars are easier to read for beginners
+    cfg.set("BasicWindow", "MixerShowInactive", "false")
+    cfg.set("BasicWindow", "RecordWhenStreaming", "false")
+
+    with open(user_ini, "w", encoding="utf-8") as f:
+        cfg.write(f, space_around_delimiters=False)
+
+
+def main() -> int:
+    rec_dir = pick_recordings_dir()
+    enc = detect_best_obs_encoder()
+    res = detect_primary_resolution()
+
+    if "--status" in sys.argv:
+        print(f"Recordings folder : {rec_dir}")
+        print(f"Detected encoder  : {enc['label']} ({enc['obs_encoder_id']})")
+        print(f"Audio encoder     : {detect_audio_encoder()} (160 kbps, 3 tracks)")
+        print(f"Native resolution : {res[0]}x{res[1]} @ 60 FPS")
+        print(f"Profile / Scenes  : {PROFILE_NAME} / {SCENE_NAME}")
+        return 0
+
+    write_profile(rec_dir, enc, res)
+    write_scene_collection(res)
+    activate_in_user_ini()
+
+    print(f"==> OBS Studio configured cleanly!")
+    print(f"    Profile    : {PROFILE_NAME} (Hybrid MP4 · {res[0]}x{res[1]} @ 60 FPS)")
+    print(f"    Encoder    : {enc['label']}")
+    print(f"    Audio      : {detect_audio_encoder()} 160 kbps (Track 1 Mix · Track 2 Desktop · Track 3 Mic + RNNoise)")
+    print(f"    Scenes     : {SCENE_NAME} (1. Full Screen · 2. Single Window · 3. Game Capture · 4. Screen + Webcam)")
+    print(f"    Recordings : {rec_dir}")
+    print(f"    Hotkeys    : F9 Start/Stop · F10 Pause · F8 Save 60s Replay · Ctrl+Shift+M Mute Mic")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

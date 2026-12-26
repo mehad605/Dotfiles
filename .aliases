@@ -369,3 +369,12 @@ alias audio-status='$HOME/.local/bin/audio-ctl status'
 alias audio-dual-on='$HOME/.local/bin/audio-ctl dual on'
 alias audio-dual-off='$HOME/.local/bin/audio-ctl dual off'
 alias audio-route='$HOME/.local/bin/audio-ctl route'
+
+# Recording Studio (OBS Studio HQ/Small + Ultra-Light gpu-screen-recorder + Trim/Shrink)
+alias obs-setup='$HOME/.local/bin/obs-setup-apply'
+alias rec-quick='$HOME/.local/bin/rec-quick'
+alias rec-stop='$HOME/.local/bin/rec-quick stop'
+alias rec-trim='$HOME/.local/bin/rec-trim'
+alias rec-shrink='$HOME/.local/bin/rec-shrink'
+alias rec-open='$HOME/.local/bin/rec-open'
+alias rec-list='$HOME/.local/bin/rec-open --list'
