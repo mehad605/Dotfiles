@@ -179,7 +179,8 @@ def apply_settings() -> None:
     s.setdefault("autostart_enabled", False)  # managed cleanly via ~/.config/autostart/handy.desktop
     s.setdefault("show_tray_icon", True)
     s.setdefault("overlay_position", "bottom")
-    s["overlay_style"] = "live"  # Live floating pill showing real-time words as you speak
+    # COSMIC tiles/floats non-layer-shell Tauri overlays as uncloseable windows; rely on tray icon + chime instead
+    s["overlay_style"] = "none"
     s.setdefault("push_to_talk", False)
     s.setdefault("shortcut_activation", "toggle")
     s["audio_feedback"] = True   # Crisp start/stop chime on Alt+Space
