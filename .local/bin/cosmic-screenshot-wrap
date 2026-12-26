@@ -192,8 +192,82 @@ PY
 notify_shot() {
   local title="$1"
   local file="$2"
+  local target_out="${3:-ALL}"
+
+  # Subtle shutter click (non-blocking)
+  if [ -f /usr/share/sounds/freedesktop/stereo/camera-shutter.oga ] && command -v pw-play >/dev/null 2>&1; then
+    pw-play --volume 0.35 /usr/share/sounds/freedesktop/stereo/camera-shutter.oga >/dev/null 2>&1 &
+  fi
+
+  # Crisp 110ms camera flash on the exact captured monitor(s) (non-blocking)
+  python3 - "$target_out" >/dev/null 2>&1 <<'PY' &
+import re, subprocess, sys
+target = sys.argv[1]
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
+
+    target_geo = None
+    if target != "ALL":
+        raw = re.sub(r"\x1b\[[0-9;]*m", "", subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=1))
+        cur = None
+        for ln in raw.splitlines():
+            m = re.match(r"^(\S+)\s+\(enabled\)", ln.strip())
+            if m:
+                cur = m.group(1)
+            elif cur == target:
+                mp = re.search(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", ln)
+                if mp:
+                    target_geo = (int(mp.group(1)), int(mp.group(2)))
+                    break
+
+    disp = Gdk.Display.get_default()
+    wins = []
+    alpha = [0.28]
+    for i in range(disp.get_n_monitors()):
+        mon = disp.get_monitor(i)
+        g = mon.get_geometry()
+        if target_geo is not None and (g.x, g.y) != target_geo:
+            continue
+        w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        w.set_app_paintable(True)
+        vis = w.get_screen().get_rgba_visual()
+        if vis:
+            w.set_visual(vis)
+        w.connect("draw", lambda wid, cr: (cr.set_operator(1), cr.set_source_rgba(1, 1, 1, alpha[0]), cr.paint(), True)[-1])
+        GtkLayerShell.init_for_window(w)
+        GtkLayerShell.set_layer(w, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_monitor(w, mon)
+        GtkLayerShell.set_keyboard_mode(w, GtkLayerShell.KeyboardMode.NONE)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(w, edge, True)
+        GtkLayerShell.set_exclusive_zone(w, -1)
+        w.show_all()
+        wins.append(w)
+
+    if not wins:
+        sys.exit(0)
+
+    def step():
+        alpha[0] -= 0.055
+        if alpha[0] <= 0.01:
+            Gtk.main_quit()
+            return False
+        for w in wins:
+            w.queue_draw()
+        return True
+
+    GLib.timeout_add(18, step)
+    Gtk.main()
+except Exception:
+    pass
+PY
+
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Screenshot" -t 2200 -i "$file" "$title" "$(basename "$file")" 2>/dev/null || true
+    notify-send -a "Screenshot" -t 2400 -i camera-photo "$title" "Copied & saved: $(basename "$file")" 2>/dev/null || true
   fi
 }
 
@@ -201,7 +275,7 @@ case "$MODE" in
   all|full)
     if grim "$SAVE_FILE" 2>/dev/null && [ -s "$SAVE_FILE" ]; then
       wl-copy --type image/png < "$SAVE_FILE"
-      notify_shot "Full screenshot copied (All monitors)" "$SAVE_FILE"
+      notify_shot "Full screenshot copied (All monitors)" "$SAVE_FILE" "ALL"
     fi
     ;;
 
@@ -214,7 +288,7 @@ case "$MODE" in
     fi
     if [ -s "$SAVE_FILE" ]; then
       wl-copy --type image/png < "$SAVE_FILE"
-      notify_shot "Monitor screenshot copied (${OUT:-active})" "$SAVE_FILE"
+      notify_shot "Monitor screenshot copied (${OUT:-active})" "$SAVE_FILE" "${OUT:-ALL}"
     fi
     ;;
 
