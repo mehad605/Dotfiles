@@ -41,6 +41,53 @@ ROFI_THEMES_DIR = ROFI_DIR / "themes"
 VSCODE_SETTINGS = Path.home() / ".config/Code/User/settings.json"
 WAL_COLORS_JSON = Path.home() / ".cache/wal/colors.json"
 WALLPICKER_PALETTE_JSON = Path.home() / ".cache/cosmic-wallpicker/palette.json"
+WALLPAPER_COLORS_FILE = Path.home() / ".config/cosmic-wallpicker/wallpaper_colors.json"
+
+
+def wallpaper_pref_key(image_path: str) -> str:
+    """Fast, portable, collision-free key for per-wallpaper color memory."""
+    norm = image_path.replace("\\", "/")
+    m = re.search(r"(?i)/wallpapers/(.+)$", norm)
+    return m.group(1) if m else os.path.basename(norm)
+
+
+def load_wallpaper_color_prefs() -> Dict[str, dict]:
+    try:
+        if WALLPAPER_COLORS_FILE.exists():
+            data = json.loads(WALLPAPER_COLORS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_wallpaper_color_prefs(prefs: Dict[str, dict]) -> None:
+    try:
+        _atomic_write(WALLPAPER_COLORS_FILE, json.dumps(prefs, separators=(",", ":"), sort_keys=True) + "\n")
+    except Exception:
+        pass
+
+
+def migrate_wallpaper_color_pref(old_path: str, new_path: str) -> None:
+    """Carry over remembered color choice when a wallpaper is upscaled/replaced."""
+    old_k, new_k = wallpaper_pref_key(old_path), wallpaper_pref_key(new_path)
+    if old_k == new_k or not WALLPAPER_COLORS_FILE.exists():
+        return
+    prefs = load_wallpaper_color_prefs()
+    if old_k in prefs:
+        prefs[new_k] = prefs.pop(old_k)
+        save_wallpaper_color_prefs(prefs)
+
+
+def remove_wallpaper_color_pref(path: str) -> None:
+    if not WALLPAPER_COLORS_FILE.exists():
+        return
+    k = wallpaper_pref_key(path)
+    prefs = load_wallpaper_color_prefs()
+    if k in prefs:
+        del prefs[k]
+        save_wallpaper_color_prefs(prefs)
 
 
 def _atomic_write(p: Path, data: str) -> None:
@@ -913,9 +960,16 @@ def _get_live_wallpaper() -> Optional[str]:
 
 
 def sync_all_themes(
-    image_path: str, scheme: str = "auto", source_index: int = 0
+    image_path: str, scheme: str = "auto", source_index: int = 0, explicit_override: bool = False
 ) -> Dict[str, str]:
-    c = generate_matugen_palette(image_path, scheme=scheme, source_index=source_index)
+    eff_scheme = scheme
+    eff_index = source_index
+    if not explicit_override and scheme == "auto" and source_index == 0:
+        saved = load_wallpaper_color_prefs().get(wallpaper_pref_key(image_path))
+        if isinstance(saved, dict) and saved.get("scheme"):
+            eff_scheme = str(saved["scheme"])
+            eff_index = int(saved.get("index", 0))
+    c = generate_matugen_palette(image_path, scheme=eff_scheme, source_index=eff_index)
     apply_cosmic_v2(c)
     apply_kitty(c)
     apply_rofi(c)
@@ -929,22 +983,28 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     scheme = "auto"
     source_index = 0
+    explicit = False
     img: Optional[str] = None
     i = 0
     while i < len(args):
         a = args[i]
         if a in ("--silver", "--mono", "--monochrome"):
             scheme = "silver"
+            explicit = True
         elif a in ("--charcoal", "--neutral"):
             scheme = "charcoal"
+            explicit = True
         elif a == "--auto":
             scheme = "auto"
         elif a == "--scheme" and i + 1 < len(args):
             scheme = args[i + 1]
+            if scheme != "auto":
+                explicit = True
             i += 1
         elif a == "--index" and i + 1 < len(args):
             try:
                 source_index = int(args[i + 1])
+                explicit = True
             except ValueError:
                 source_index = 0
             i += 1
@@ -958,7 +1018,7 @@ if __name__ == "__main__":
         print("Usage: theme_sync.py [image_path] [--silver | --charcoal | --auto | --scheme <name>] [--index 0..3]")
         sys.exit(1)
 
-    pal = sync_all_themes(img, scheme=scheme, source_index=source_index)
+    pal = sync_all_themes(img, scheme=scheme, source_index=source_index, explicit_override=explicit)
     print(
         f"Synced Material 3 palette ({pal.get('_scheme')}):",
         pal.get("primary"),

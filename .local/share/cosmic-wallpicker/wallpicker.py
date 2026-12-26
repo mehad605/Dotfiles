@@ -99,6 +99,31 @@ COSMIC_BG_FILES = [
 ]
 CONFIG_DIR = Path.home() / ".config/cosmic-wallpicker"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+WALLPAPER_COLORS_FILE = CONFIG_DIR / "wallpaper_colors.json"
+
+
+def wallpaper_pref_key(image_path: str) -> str:
+    norm = image_path.replace("\\", "/")
+    m = re.search(r"(?i)/wallpapers/(.+)$", norm)
+    return m.group(1) if m else os.path.basename(norm)
+
+
+def load_wallpaper_color_prefs() -> Dict[str, dict]:
+    try:
+        if WALLPAPER_COLORS_FILE.exists():
+            data = json.loads(WALLPAPER_COLORS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_wallpaper_color_prefs(prefs: Dict[str, dict]) -> None:
+    try:
+        _atomic_write(WALLPAPER_COLORS_FILE, json.dumps(prefs, separators=(",", ":"), sort_keys=True) + "\n")
+    except Exception:
+        pass
 CACHE_DIR = Path.home() / ".cache/cosmic-wallpicker/thumbs"
 REALESRGAN_BIN = Path.home() / ".local/share/cosmic-wallpicker/realesrgan/realesrgan-ncnn-vulkan"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp", ".gif"}
@@ -600,14 +625,21 @@ def cached_thumb_path(path: str) -> Optional[Path]:
         return None
 
 
-def delete_wallpaper_file(path: str) -> bool:
-    """Safely delete a wallpaper file and its cached thumbnail."""
+def delete_wallpaper_file(path: str, prune_pref: bool = True) -> bool:
+    """Safely delete a wallpaper file, its cached thumbnail, and any remembered color pref."""
     tp = cached_thumb_path(path)
     try:
         os.unlink(path)
         _META_CACHE.pop(path, None)
+        _SWATCH_CACHE.pop(path, None)
         if tp:
             tp.unlink(missing_ok=True)
+        if prune_pref and WALLPAPER_COLORS_FILE.exists():
+            k = wallpaper_pref_key(path)
+            prefs = load_wallpaper_color_prefs()
+            if k in prefs:
+                del prefs[k]
+                save_wallpaper_color_prefs(prefs)
         return True
     except OSError:
         return False
@@ -1013,7 +1045,13 @@ class UpscaleTask(QRunnable):
                 with Image.open(out_path) as chk:
                     chk.verify()
                 if out_path.resolve() != src.resolve():
-                    delete_wallpaper_file(str(src))
+                    old_k, new_k = wallpaper_pref_key(str(src)), wallpaper_pref_key(str(out_path))
+                    if old_k != new_k and WALLPAPER_COLORS_FILE.exists():
+                        prefs = load_wallpaper_color_prefs()
+                        if old_k in prefs:
+                            prefs[new_k] = prefs.pop(old_k)
+                            save_wallpaper_color_prefs(prefs)
+                    delete_wallpaper_file(str(src), prune_pref=False)
 
             dt = time.monotonic() - t0
             sz_str = fmt_file_size(out_path.stat().st_size)
@@ -1167,7 +1205,13 @@ class UpscaleTask(QRunnable):
                     if not getattr(chk, "is_animated", False) or getattr(chk, "n_frames", 0) < 2:
                         raise RuntimeError("Encoded WebP is not a valid multi-frame animation")
                 if out_path.resolve() != src.resolve():
-                    delete_wallpaper_file(str(src))
+                    old_k, new_k = wallpaper_pref_key(str(src)), wallpaper_pref_key(str(out_path))
+                    if old_k != new_k and WALLPAPER_COLORS_FILE.exists():
+                        prefs = load_wallpaper_color_prefs()
+                        if old_k in prefs:
+                            prefs[new_k] = prefs.pop(old_k)
+                            save_wallpaper_color_prefs(prefs)
+                    delete_wallpaper_file(str(src), prune_pref=False)
             else:
                 raise RuntimeError("Animated WebP output is missing or too small")
 
@@ -2414,6 +2458,7 @@ class WallPickerWindow(QWidget):
     def __init__(self, wallpaper_dir: Optional[Path] = None):
         super().__init__()
         self.cfg = load_config()
+        self._color_prefs: Dict[str, dict] = load_wallpaper_color_prefs()
         cfg_dir = self.cfg.get("wallpaper_dir")
         self.wall_dir = wallpaper_dir or (Path(os.path.expanduser(cfg_dir)) if cfg_dir else DEFAULT_WALLPAPER_DIR)
         self.all_items, self.categories = scan_wallpapers(self.wall_dir)
@@ -2779,14 +2824,27 @@ class WallPickerWindow(QWidget):
         parts.append(name)
         self.info_label.setText("   ·   ".join(parts))
 
-        # Reset swatch selection to Auto (dot 0) & update dots cleanly
+        # Restore remembered swatch (O(1) RAM lookup) or default to Auto (dot 0)
         self._selected_swatch_idx = 0
         self._user_picked_swatch = False
         if item["path"] in _SWATCH_CACHE:
             self._current_swatches = _SWATCH_CACHE[item["path"]]
+            self._selected_swatch_idx = self._saved_swatch_index_for(item["path"], self._current_swatches)
             self._render_swatch_dots()
         else:
+            self._current_swatches = []
             self._swatch_timer.start(75)
+
+    def _saved_swatch_index_for(self, path: str, swatches: List[Dict[str, object]]) -> int:
+        saved = self._color_prefs.get(wallpaper_pref_key(path))
+        if not isinstance(saved, dict):
+            return 0
+        s_scheme = saved.get("scheme")
+        s_idx = int(saved.get("index", 0))
+        for i, sw in enumerate(swatches):
+            if sw.get("scheme") == s_scheme and int(sw.get("index", 0)) == s_idx:
+                return i
+        return 0
 
     def _fetch_current_swatches(self) -> None:
         if not self.carousel.items:
@@ -2794,24 +2852,27 @@ class WallPickerWindow(QWidget):
         path = self.carousel.items[self.carousel.current_index]["path"]
         if path in _SWATCH_CACHE:
             self._current_swatches = _SWATCH_CACHE[path]
+            self._selected_swatch_idx = self._saved_swatch_index_for(path, self._current_swatches)
             self._render_swatch_dots()
             return
         QThreadPool.globalInstance().start(_SwatchTask(path, self._swatch_signals))
 
-    def _on_swatches_ready(self, path: str, swatches: List[Dict[str, str]]) -> None:
+    def _on_swatches_ready(self, path: str, swatches: List[Dict[str, object]]) -> None:
         if not self.carousel.items:
             return
         if self.carousel.items[self.carousel.current_index]["path"] != path:
             return
         self._current_swatches = swatches
-        if self._selected_swatch_idx >= len(swatches):
+        if not self._user_picked_swatch:
+            self._selected_swatch_idx = self._saved_swatch_index_for(path, swatches)
+        elif self._selected_swatch_idx >= len(swatches):
             self._selected_swatch_idx = 0
         self._render_swatch_dots()
 
     def _select_swatch(self, idx: int) -> None:
         if 0 <= idx < len(self._current_swatches):
             self._selected_swatch_idx = idx
-            self._user_picked_swatch = (idx != 0) or (self.cfg.get("theme_mode", "auto") != "auto")
+            self._user_picked_swatch = True
             self._render_swatch_dots()
 
     def _render_swatch_dots(self) -> None:
@@ -2832,6 +2893,13 @@ class WallPickerWindow(QWidget):
                     f"QPushButton:hover {{ border: 2px solid #ffffff; }}"
                 )
                 role = "Auto" if i == 0 else f"Swatch {i + 1}"
+                if (
+                    selected
+                    and i != 0
+                    and self.carousel.items
+                    and wallpaper_pref_key(self.carousel.items[self.carousel.current_index]["path"]) in self._color_prefs
+                ):
+                    role = f"{role} (Remembered)"
                 btn.setToolTip(f"{role}: {sw['label']}")
                 btn.show()
             else:
@@ -2909,13 +2977,36 @@ class WallPickerWindow(QWidget):
             set_cosmic_wallpaper(item["path"])
         mode = self.cfg.get("theme_mode", "auto" if self.cfg.get("auto_theme", True) else "off")
         if mode != "off":
+            pref_k = wallpaper_pref_key(item["path"])
+            saved = self._color_prefs.get(pref_k)
             source_index = 0
             eff_scheme = mode
-            if self._current_swatches and 0 <= self._selected_swatch_idx < len(self._current_swatches):
-                if mode == "auto" or self._user_picked_swatch:
-                    sw = self._current_swatches[self._selected_swatch_idx]
-                    eff_scheme = str(sw["scheme"])
-                    source_index = int(sw.get("index", 0))
+
+            if self._user_picked_swatch and self._current_swatches and 0 <= self._selected_swatch_idx < len(self._current_swatches):
+                sw = self._current_swatches[self._selected_swatch_idx]
+                eff_scheme = str(sw["scheme"])
+                source_index = int(sw.get("index", 0))
+                # Persist non-default choice; clear if user explicitly reset back to Auto (dot 0)
+                if self._selected_swatch_idx == 0 and mode == "auto":
+                    if pref_k in self._color_prefs:
+                        del self._color_prefs[pref_k]
+                        save_wallpaper_color_prefs(self._color_prefs)
+                else:
+                    self._color_prefs[pref_k] = {
+                        "scheme": eff_scheme,
+                        "index": source_index,
+                        "hex": str(sw.get("hex", "")),
+                    }
+                    save_wallpaper_color_prefs(self._color_prefs)
+            elif mode == "auto" and isinstance(saved, dict) and saved.get("scheme"):
+                # Instant O(1) apply of remembered color (even if user hit Enter before dots loaded!)
+                eff_scheme = str(saved["scheme"])
+                source_index = int(saved.get("index", 0))
+            elif mode == "auto" and self._current_swatches and 0 <= self._selected_swatch_idx < len(self._current_swatches):
+                sw = self._current_swatches[self._selected_swatch_idx]
+                eff_scheme = str(sw["scheme"])
+                source_index = int(sw.get("index", 0))
+
             apply_cosmic_theme_from_wallpaper(item["path"], scheme=eff_scheme, source_index=source_index)
         self.close()
 
