@@ -332,7 +332,7 @@ def _atomic_write(p: Path, data: str) -> None:
 
 
 def apply_cosmic_theme_from_wallpaper(
-    image_path: str, scheme: str = "auto", seed_hex: Optional[str] = None
+    image_path: str, scheme: str = "auto", source_index: int = 0
 ) -> bool:
     """Launch full Material You 3 sync asynchronously so WallPicker closes & ripples instantly."""
     try:
@@ -340,8 +340,8 @@ def apply_cosmic_theme_from_wallpaper(
         if not sync_script.exists():
             return False
         cmd = [sys.executable, str(sync_script), image_path, "--scheme", scheme]
-        if seed_hex:
-            cmd.extend(["--seed", seed_hex])
+        if source_index:
+            cmd.extend(["--index", str(int(source_index))])
         subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
@@ -525,7 +525,7 @@ class _SwatchSignals(QObject):
 _SWATCH_CACHE: Dict[str, List[Dict[str, str]]] = {}
 
 
-def _load_theme_sync_swatches(image_path: str) -> List[Dict[str, str]]:
+def _load_theme_sync_swatches(image_path: str) -> List[Dict[str, object]]:
     if image_path in _SWATCH_CACHE:
         return _SWATCH_CACHE[image_path]
     try:
@@ -534,7 +534,7 @@ def _load_theme_sync_swatches(image_path: str) -> List[Dict[str, str]]:
             sys.path.insert(0, script_dir)
         import theme_sync  # type: ignore
 
-        sw = theme_sync.extract_focal_swatches(image_path, count=4)
+        sw = theme_sync.extract_matugen_swatches(image_path, count=4)
         _SWATCH_CACHE[image_path] = sw
         return sw
     except Exception:
@@ -2909,15 +2909,14 @@ class WallPickerWindow(QWidget):
             set_cosmic_wallpaper(item["path"])
         mode = self.cfg.get("theme_mode", "auto" if self.cfg.get("auto_theme", True) else "off")
         if mode != "off":
-            seed_hex = None
+            source_index = 0
             eff_scheme = mode
             if self._current_swatches and 0 <= self._selected_swatch_idx < len(self._current_swatches):
                 if mode == "auto" or self._user_picked_swatch:
                     sw = self._current_swatches[self._selected_swatch_idx]
-                    eff_scheme = sw["scheme"]
-                    if eff_scheme == "scheme-tonal-spot":
-                        seed_hex = sw["hex"]
-            apply_cosmic_theme_from_wallpaper(item["path"], scheme=eff_scheme, seed_hex=seed_hex)
+                    eff_scheme = str(sw["scheme"])
+                    source_index = int(sw.get("index", 0))
+            apply_cosmic_theme_from_wallpaper(item["path"], scheme=eff_scheme, source_index=source_index)
         self.close()
 
     def paintEvent(self, event) -> None:

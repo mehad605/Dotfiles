@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -136,90 +137,90 @@ def detect_matugen_scheme(image_path: str) -> str:
     return "scheme-tonal-spot"
 
 
-def extract_focal_swatches(image_path: str, count: int = 4) -> List[Dict[str, str]]:
+def extract_matugen_swatches(image_path: str, count: int = 4) -> List[Dict[str, object]]:
     """
-    Center-weighted perceptual Material You seed extractor (~25ms, 0% idle).
-    Gives the visual focal region (center / rule-of-thirds) stronger weight than extreme corners
-    (which are often neon sun glows or covered by panels/docks), returning up to `count`
-    Android-style swatch candidates: [{"hex": "#...", "scheme": "scheme-...", "label": "..."}].
+    Extract native Android Material You (matugen `QuantizerCelebi` + `Score`) candidate swatches
+    for `--source-color-index 0..3` in parallel on a 128x128 downscale (~80-140ms, 0% idle).
+    Returns: [{"hex": "<M3 primary>", "scheme": "scheme-...", "index": 0, "label": "..."}, ...]
     """
     scheme_auto = detect_matugen_scheme(image_path)
-    peaks: List[Tuple[float, float, str]] = []
+    matugen_swatches: List[Dict[str, object]] = []
+    tmp_path = None
     try:
+        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="matugen_sw_")
+        os.close(fd)
         with Image.open(image_path) as im:
             im.seek(0)
             try:
-                im.draft("RGB", (96, 54))
+                im.draft("RGB", (128, 128))
             except Exception:
                 pass
-            rgb = im.convert("RGB").resize((80, 45), Image.Resampling.BILINEAR)
-            px = list(_iter_rgb_pixels(rgb))
+            im.convert("RGB").resize((128, 128), Image.Resampling.BILINEAR).save(
+                tmp_path, "PNG", compress_level=1
+            )
 
-        W, H = 80, 45
-        N_BINS = 12  # 30° perceptual hue families
-        bins = [[0.0, 0.0, 0.0, 0.0] for _ in range(N_BINS)]  # [w, r*w, g*w, b*w]
+        def _probe(idx: int) -> Optional[Dict[str, object]]:
+            r = subprocess.run(
+                [
+                    "matugen",
+                    "image",
+                    tmp_path,
+                    "--source-color-index",
+                    str(idx),
+                    "-m",
+                    "dark",
+                    "-t",
+                    "scheme-tonal-spot",
+                    "--json",
+                    "hex",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if r.returncode != 0:
+                return None
+            colors = json.loads(r.stdout).get("colors", {})
+            primary = colors.get("primary", {}).get("dark", {}).get("color")
+            if not primary:
+                return None
+            return {
+                "hex": primary,
+                "scheme": "scheme-tonal-spot",
+                "index": idx,
+                "label": primary.upper(),
+            }
 
-        for i, (r, g, b) in enumerate(px):
-            rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
-            h, s, v = colorsys.rgb_to_hsv(rf, gf, bf)
-            if v < 0.16 or s < 0.18 or (v > 0.94 and s < 0.22):
-                continue
-            x = (i % W) / (W - 1)
-            y = (i // W) / (H - 1)
-            dx = (x - 0.5) * 2.0
-            dy = (y - 0.5) * 2.0
-            dist2 = dx * dx + dy * dy
-            # Center/focal boost (~3.0x center vs ~0.25x extreme corners)
-            focal_w = 0.22 + 2.85 * math.exp(-dist2 * 1.65)
-            # Fair chroma curve so vivid corner glare doesn't drown lush centerpiece colors
-            chroma_w = (min(1.0, s / 0.42) ** 0.55) * (0.40 + 0.60 * min(1.0, v / 0.65))
-            w = focal_w * chroma_w
-            b_idx = int(h * N_BINS) % N_BINS
-            bn = bins[b_idx]
-            bn[0] += w
-            bn[1] += rf * w
-            bn[2] += gf * w
-            bn[3] += bf * w
-
-        for b_idx in range(N_BINS):
-            w_tot = bins[b_idx][0]
-            if w_tot <= 0:
-                continue
-            smooth = w_tot + 0.40 * bins[(b_idx - 1) % N_BINS][0] + 0.40 * bins[(b_idx + 1) % N_BINS][0]
-            rr, gg, bb = bins[b_idx][1] / w_tot, bins[b_idx][2] / w_tot, bins[b_idx][3] / w_tot
-            hh, ss, vv = colorsys.rgb_to_hsv(rr, gg, bb)
-            ns = max(0.38, min(0.85, ss * 1.1))
-            nv = max(0.55, min(0.90, vv * 1.05))
-            nr, ng, nb = colorsys.hsv_to_rgb(hh, ns, nv)
-            hx = _rgb_to_hex(nr, ng, nb)
-            peaks.append((smooth, hh * 360.0, hx))
+        with ThreadPoolExecutor(max_workers=count) as ex:
+            seen_hex = set()
+            for item in ex.map(_probe, range(count)):
+                if item and item["hex"] not in seen_hex:
+                    seen_hex.add(item["hex"])
+                    matugen_swatches.append(item)
     except Exception:
         pass
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
-    peaks.sort(key=lambda x: -x[0])
-    hue_swatches: List[Dict[str, str]] = []
-    chosen_hues: List[float] = []
-    for _score, deg, hx in peaks:
-        if all(min(abs(deg - ch), 360.0 - abs(deg - ch)) >= 36.0 for ch in chosen_hues):
-            hue_swatches.append({"hex": hx, "scheme": "scheme-tonal-spot", "label": hx.upper()})
-            chosen_hues.append(deg)
-            if len(hue_swatches) >= count:
-                break
+    silver_sw: Dict[str, object] = {"hex": "#d4d8e0", "scheme": "scheme-monochrome", "index": 0, "label": "Silver"}
+    charcoal_sw: Dict[str, object] = {"hex": "#7f8590", "scheme": "scheme-neutral", "index": 0, "label": "Charcoal"}
 
-    silver_sw = {"hex": "#d4d8e0", "scheme": "scheme-monochrome", "label": "Silver"}
-    charcoal_sw = {"hex": "#7f8590", "scheme": "scheme-neutral", "label": "Charcoal"}
-
-    result: List[Dict[str, str]] = []
+    result: List[Dict[str, object]] = []
     if scheme_auto == "scheme-monochrome":
         result.append(silver_sw)
         result.append(charcoal_sw)
-        result.extend(hue_swatches[: max(0, count - 2)])
+        result.extend(matugen_swatches[: max(0, count - 2)])
     elif scheme_auto == "scheme-neutral":
         result.append(charcoal_sw)
         result.append(silver_sw)
-        result.extend(hue_swatches[: max(0, count - 2)])
+        result.extend(matugen_swatches[: max(0, count - 2)])
     else:
-        result.extend(hue_swatches[:count])
+        result.extend(matugen_swatches[:count])
         if len(result) < count:
             result.append(silver_sw)
         if len(result) < count:
@@ -229,79 +230,43 @@ def extract_focal_swatches(image_path: str, count: int = 4) -> List[Dict[str, st
 
 
 def generate_matugen_palette(
-    image_path: str, scheme: str = "auto", seed_hex: Optional[str] = None
+    image_path: str, scheme: str = "auto", source_index: int = 0
 ) -> Dict[str, str]:
-    """Run matugen 4.2 to get a full Material You 3 dark-mode tonal palette (focal auto seed or explicit swatch)."""
+    """Run stock matugen 4.2 Material You 3 dark-mode tonal palette (with auto monochrome/charcoal)."""
     src_path, tmp_file = _ensure_static_image(image_path)
     try:
         req = (scheme or "auto").strip().lower()
-        chosen_seed = seed_hex.strip() if seed_hex else None
-
         if req == "auto":
-            if chosen_seed:
-                resolved_scheme = "scheme-tonal-spot"
-            else:
-                swatches = extract_focal_swatches(src_path, count=1)
-                if swatches:
-                    resolved_scheme = swatches[0]["scheme"]
-                    if resolved_scheme == "scheme-tonal-spot":
-                        chosen_seed = swatches[0]["hex"]
-                else:
-                    resolved_scheme = detect_matugen_scheme(src_path)
+            resolved_scheme = detect_matugen_scheme(src_path)
         else:
             resolved_scheme = SCHEME_ALIASES.get(req, req if req.startswith("scheme-") else "scheme-tonal-spot")
-            if resolved_scheme in ("scheme-monochrome", "scheme-neutral") and not chosen_seed:
-                chosen_seed = None
 
-        raw = None
-        if chosen_seed and re.fullmatch(r"#?[0-9a-fA-F]{6}", chosen_seed):
-            hx = chosen_seed if chosen_seed.startswith("#") else f"#{chosen_seed}"
-            try:
-                raw = subprocess.check_output(
-                    [
-                        "matugen",
-                        "color",
-                        "hex",
-                        hx,
-                        "-m",
-                        "dark",
-                        "-t",
-                        resolved_scheme,
-                        "--json",
-                        "hex",
-                        "--dry-run",
-                    ],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                )
-            except Exception:
-                raw = None
+        idx = max(0, int(source_index))
+        cmd = [
+            "matugen",
+            "image",
+            src_path,
+            "--source-color-index",
+            str(idx),
+            "-m",
+            "dark",
+            "-t",
+            resolved_scheme,
+            "--json",
+            "hex",
+            "--dry-run",
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 and idx > 0:
+            # Fallback to index 0 if the image has fewer than idx+1 color clusters
+            cmd[4] = "0"
+            res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr.strip() or "matugen failed")
 
-        if raw is None:
-            raw = subprocess.check_output(
-                [
-                    "matugen",
-                    "image",
-                    src_path,
-                    "--source-color-index",
-                    "0",
-                    "-m",
-                    "dark",
-                    "-t",
-                    resolved_scheme,
-                    "--json",
-                    "hex",
-                    "--dry-run",
-                ],
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-
-        data = json.loads(raw)
+        data = json.loads(res.stdout)
         colors_raw = data.get("colors", {})
         c: Dict[str, str] = {"_scheme": resolved_scheme}
-        if chosen_seed:
-            c["_seed"] = chosen_seed
         for k, v in colors_raw.items():
             if isinstance(v, dict):
                 val = v.get("dark", {}).get("color") or v.get("default", {}).get("color")
@@ -948,9 +913,9 @@ def _get_live_wallpaper() -> Optional[str]:
 
 
 def sync_all_themes(
-    image_path: str, scheme: str = "auto", seed_hex: Optional[str] = None
+    image_path: str, scheme: str = "auto", source_index: int = 0
 ) -> Dict[str, str]:
-    c = generate_matugen_palette(image_path, scheme=scheme, seed_hex=seed_hex)
+    c = generate_matugen_palette(image_path, scheme=scheme, source_index=source_index)
     apply_cosmic_v2(c)
     apply_kitty(c)
     apply_rofi(c)
@@ -963,7 +928,7 @@ def sync_all_themes(
 if __name__ == "__main__":
     args = sys.argv[1:]
     scheme = "auto"
-    seed_hex: Optional[str] = None
+    source_index = 0
     img: Optional[str] = None
     i = 0
     while i < len(args):
@@ -977,8 +942,11 @@ if __name__ == "__main__":
         elif a == "--scheme" and i + 1 < len(args):
             scheme = args[i + 1]
             i += 1
-        elif a == "--seed" and i + 1 < len(args):
-            seed_hex = args[i + 1]
+        elif a == "--index" and i + 1 < len(args):
+            try:
+                source_index = int(args[i + 1])
+            except ValueError:
+                source_index = 0
             i += 1
         elif not a.startswith("-"):
             img = a
@@ -987,10 +955,10 @@ if __name__ == "__main__":
     if not img:
         img = _get_live_wallpaper()
     if not img:
-        print("Usage: theme_sync.py [image_path] [--silver | --charcoal | --auto | --scheme <name>] [--seed <#RRGGBB>]")
+        print("Usage: theme_sync.py [image_path] [--silver | --charcoal | --auto | --scheme <name>] [--index 0..3]")
         sys.exit(1)
 
-    pal = sync_all_themes(img, scheme=scheme, seed_hex=seed_hex)
+    pal = sync_all_themes(img, scheme=scheme, source_index=source_index)
     print(
         f"Synced Material 3 palette ({pal.get('_scheme')}):",
         pal.get("primary"),
