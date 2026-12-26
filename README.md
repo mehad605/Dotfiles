@@ -180,10 +180,10 @@ rec-shrink video.mp4             # General high-efficiency HEVC shrink (CQP 26)
 - **Clipboard Popup (`Super + V` / `cosmic-clip`):** True Wayland layer-shell Material 3 popup with live wallpaper art header (`wl-clip-persist` + `cliphist`).
   - **`Enter`** = auto-paste (`ydotool`) · **`Shift+Enter`** = terminal paste (`Ctrl+Shift+V`) · **`Ctrl+Enter`** = copy only · **`Alt+1..9`** = quick paste · **`Tab`** = filter · **`Ctrl+P`** = pin · **`Del`** = delete.
 - **Screenshots (`Print` / `Super + Print` / `Alt + Print` — Zero Monitor-Picker Popups):**
-  - Powered by native `grim` + instant automatic mouse-cursor monitor detection + `satty` (`cosmic-screenshot-wrap`, single-MIME `wl-copy --type image/png` ~15 ms, auto-saves to `Screenshots/`):
-    - **`Print`** — Opens `satty` fullscreen on whichever monitor your mouse cursor is on (crop + Flameshot-style annotations; **`Enter`** copies, saves & exits; **`Esc`** cancels).
-    - **`Super + Print`** — Instantly captures the **entire monitor under your mouse cursor** (no popups, no clicks).
-    - **`Alt + Print`** — Instantly captures **both / all monitors at once** (no popups, no clicks).
+  - Powered by **Flameshot** (familiar area/annotation UI) + native **`grim`** with automatic mouse-cursor monitor detection (`cosmic-screenshot-wrap`, single-MIME `wl-copy --type image/png` ~15 ms, auto-saves to `Screenshots/`):
+    - **`Print`** — Opens your familiar **Flameshot** UI right where your mouse is (drag box + annotations; **`Enter`** copies & saves; **`Esc`** cancels).
+    - **`Super + Print`** — Instantly captures the **entire monitor under your mouse cursor** (no monitor-picker click, no popups).
+    - **`Alt + Print`** — Instantly captures **both / all monitors at once** (no popups).
 - **Kitty / Zsh Live Autocomplete:** Typing shows a clean green live history dropdown (`↓`/`↑`/`Tab` navigate, **`Ctrl+↑`/`Ctrl+↓`** step through full chronological history, **`Ctrl+R`** opens full fuzzy `fzf` history).
 
 ---

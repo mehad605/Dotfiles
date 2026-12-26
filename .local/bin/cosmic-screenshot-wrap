@@ -3,7 +3,7 @@
 # Instant, Zero-Popup, Cursor-Monitor-Aware Wayland Screenshot Engine (COSMIC)
 #
 # Modes:
-#   Print         -> cosmic-screenshot-wrap area    : Freeze cursor monitor in Satty (crop + annotate, Enter copies & saves)
+#   Print         -> cosmic-screenshot-wrap area    : Familiar Flameshot GUI (drag + annotate, Enter copies & saves)
 #   Super + Print -> cosmic-screenshot-wrap monitor : Instant full capture of the monitor under your mouse cursor
 #   Alt + Print   -> cosmic-screenshot-wrap all     : Instant full capture of ALL monitors combined
 #
@@ -185,34 +185,14 @@ case "$MODE" in
     ;;
 
   area|*)
-    OUT="$(detect_cursor_output)"
-    if command -v satty >/dev/null 2>&1; then
-      TMP_RAW="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-raw-XXXXXX.png")"
-      trap 'rm -f "$TMP_RAW"' EXIT
-      if [ -n "$OUT" ]; then
-        grim -o "$OUT" "$TMP_RAW" 2>/dev/null
-      else
-        grim "$TMP_RAW" 2>/dev/null
-      fi
-      [ -s "$TMP_RAW" ] || exit 1
-      satty \
-        --filename "$TMP_RAW" \
-        --fullscreen current-screen \
-        --initial-tool crop \
-        --output-filename "$SAVE_FILE" \
-        --copy-command "wl-copy --type image/png" \
-        --actions-on-enter "save-to-clipboard,save-to-file,exit" \
-        --actions-on-escape "exit" \
-        --save-after-copy \
-        --early-exit \
-        --notification-thumbnail screenshot
-    elif command -v slurp >/dev/null 2>&1; then
-      GEOM="$(slurp 2>/dev/null || true)"
-      [ -n "$GEOM" ] || exit 0
-      if grim -g "$GEOM" "$SAVE_FILE" 2>/dev/null && [ -s "$SAVE_FILE" ]; then
-        wl-copy --type image/png < "$SAVE_FILE"
-        notify_shot "Area screenshot copied" "$SAVE_FILE"
-      fi
+    TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-XXXXXX.png")"
+    trap 'rm -f "$TMP_PNG"' EXIT
+    # Keep your familiar Flameshot UI (zero portal popup via XDG_CURRENT_DESKTOP=Sway,
+    # single-MIME wl-copy --type image/png in ~15ms with zero wl-clip-persist stall)
+    XDG_CURRENT_DESKTOP=Sway flameshot gui --raw > "$TMP_PNG" 2>/dev/null || true
+    if [ -s "$TMP_PNG" ] && head -c 4 "$TMP_PNG" | grep -q $'\x89PNG'; then
+      wl-copy --type image/png < "$TMP_PNG"
+      cp -f "$TMP_PNG" "$SAVE_FILE"
     fi
     ;;
 esac
