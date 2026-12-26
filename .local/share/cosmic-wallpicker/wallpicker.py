@@ -1891,7 +1891,7 @@ class HelpOverlay(QWidget):
             ("← / →  or  Wheel", "Navigate wallpapers"),
             ("Tab  /  Shift+Tab", "Switch wallpaper folder"),
             ("Enter  /  Click", "Apply wallpaper with ripple & theme sync"),
-            ("Alt + 1..4", "Pick extracted theme color swatch (dot 1 = Auto)"),
+            ("Alt + 1..4", "Apply wallpaper with swatch 1..4 (1 = Auto)"),
             ("Ctrl + U", "Fast GPU Upscale to 4K WebP (replaces original)"),
             ("Ctrl + R", "Jump to a random wallpaper"),
             ("D", "Open Filter & Batch-Delete Manager"),
@@ -2874,6 +2874,7 @@ class WallPickerWindow(QWidget):
             self._selected_swatch_idx = idx
             self._user_picked_swatch = True
             self._render_swatch_dots()
+            self._apply_current()
 
     def _render_swatch_dots(self) -> None:
         if not hasattr(self, "swatch_btns"):
