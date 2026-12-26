@@ -3,6 +3,13 @@
         modifiers: [
             Super,
         ],
+        key: "t",
+        description: Some("Kitty Terminal"),
+    ): Spawn("kitty"),
+    (
+        modifiers: [
+            Super,
+        ],
         key: "f",
     ): Spawn("nautilus"),
     (
