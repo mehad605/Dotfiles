@@ -46,8 +46,8 @@ cd ~/my-rig && stow --restow -t ~ .
   - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
   - `brave/policies/managed/debloat-performance.json` & `extensions.json` (disables Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, and silently installs 14 curated Web Store extensions)
   - `brave-apply-config` & `brave-sync-extensions` (auto-detects Intel/AMD VA-API video decode flags, clones your 4 GitHub extensions, applies sanitized UI/GTK-theme/vertical-tabs/adblock defaults from `brave-profile-defaults.json`, and includes sanitized JSON presets in `.config/brave-extension-configs/`)
-- **Wallpapers:** Automatically clones `aesthetic-wallpapers` into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if missing
-- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `cosmic-clean-user.timer` (user), `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool` (user), `awww-daemon`
+- **Wallpapers:** Automatically clones `aesthetic-wallpapers` (static images only, skipping GIFs via blobless sparse-checkout) into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if missing
+- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `cosmic-clean-user.timer` (user), `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool` (user), `psd` (user), `awww-daemon`
 
 ### One-Time Manual Steps After Fresh Install
 1. **Home Wi-Fi (when at home):** Run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once while connected.
@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy 
 ```
 
 What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave policies & configs as Linux):
-- **Curated Apps (`winget`):** Windows Terminal, PowerShell 7, Git, `gh`, `fzf`, `rg`, `zoxide`, `bat`, `eza`, `uv`, Node LTS, Go, Rust, JDK 21, ADB, `scrcpy`, Brave, Zen, Obsidian, KeePassXC, Anki, VLC, `yt-dlp`, qBittorrent, LocalSend, KDE Connect, ProtonVPN, VS Code (+ Android Studio, LibreOffice, OBS unless `-Minimal`).
+- **Curated Apps (`winget` with fast `wininet` downloader):** Windows Terminal, PowerShell 7, Git, `gh`, `fzf`, `rg`, `zoxide`, `bat`, `eza`, `uv`, Node LTS, Go, Rust, JDK 21, ADB, `scrcpy`, Brave, Zen, Obsidian, KeePassXC, Anki, VLC, `yt-dlp`, qBittorrent, LocalSend, KDE Connect, ProtonVPN, VS Code (+ Android Studio, LibreOffice, OBS unless `-Minimal`; + Steam, Heroic, Ludusavi if `-Gaming`).
 - **Brave Browser (Single Source of Truth):** Applies `debloat-performance.json` & `extensions.json` to `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave`, clones your 4 personal GitHub extensions, and merges sanitized UI/adblock defaults (`brave-profile-defaults.json`).
 - **Power & Battery:** Disables CPU Turbo Boost on battery (`powercfg PERFBOOSTMODE=0` on DC, enabled on AC).
 - **Runtime Sharing:** Copies `.gradle/gradle.properties` (no duplicate JDK downloads) and sets `UV_PYTHON_PREFERENCE=system`.
@@ -80,7 +80,7 @@ What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave
 - **Weekly Safe Auto-Cleaner (`windows/clean-system.ps1`):** Registers AC-only Sunday task `DotfilesWeeklyClean` (`clean-preview`, `clean-system`).
 - **Privacy & Permissions Monitor (`windows/privacy-permissions.ps1`):** Audits Camera/Mic/Location/Startup/Telemetry (`privacy-audit`, `privacy-harden`, `-Revert`).
 - **Runtime Duplicate Auditor (`windows/runtime-audit.ps1`):** Interactive duplicate JDK/Python/Node/Gradle cleanup (`runtime-audit`).
-- **Wallpapers:** Clones `aesthetic-wallpapers` into `Pictures\Wallpapers\aesthetic-wallpapers`.
+- **Wallpapers:** Clones `aesthetic-wallpapers` (static images only, excluding GIFs) into `Pictures\Wallpapers\aesthetic-wallpapers` in parallel with GitHub extensions.
 
 ---
 
