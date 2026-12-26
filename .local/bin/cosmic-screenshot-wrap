@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Instant, Zero-Popup, Cursor-Monitor-Aware Wayland Screenshot Engine (COSMIC)
+# Instant, Zero-Monitor-Picker, Cursor-Aware Wayland Screenshot Engine (COSMIC)
 #
 # Modes:
-#   Print         -> cosmic-screenshot-wrap area    : Familiar Flameshot GUI (drag + annotate, Enter copies & saves)
+#   Print         -> cosmic-screenshot-wrap area    : Familiar Flameshot UI opened DIRECTLY on your cursor's monitor (skips monitor picker!)
 #   Super + Print -> cosmic-screenshot-wrap monitor : Instant full capture of the monitor under your mouse cursor
 #   Alt + Print   -> cosmic-screenshot-wrap all     : Instant full capture of ALL monitors combined
 #
-# Why this beats Flameshot on Wayland:
-#   - Uses native `grim` (zwlr_screencopy) -> ZERO XDG portal "choose screen" popup!
-#   - Auto-detects the exact monitor under your mouse cursor (~80ms via invisible
-#     GtkLayerShell enter-notify probe; falls back to active output / primary).
+# How it achieves the best of both worlds on Wayland:
+#   - Auto-detects the exact monitor under your physical mouse cursor (~80ms via
+#     invisible GtkLayerShell enter-notify probe; falls back to active output).
+#   - Passes `-n <qt_index> --edit --raw` to `flameshot screen` so Flameshot's
+#     own multi-monitor picker is bypassed and Flameshot opens straight on your
+#     cursor's monitor with all its familiar annotation tools!
 #   - Pipes single-MIME `wl-copy --type image/png` (~15ms, zero wl-clip-persist stall).
 # =============================================================================
 
@@ -30,11 +32,12 @@ mkdir -p "$SAVE_DIR"
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 SAVE_FILE="$SAVE_DIR/${STAMP}.png"
 
-detect_cursor_output() {
+# Prints "<OUTPUT_NAME> <QT_SCREEN_INDEX>" for whichever monitor holds the mouse cursor
+detect_cursor_info() {
   python3 - <<'PY'
 import re, subprocess, sys
 
-# 1. Read enabled Wayland outputs & exact geometry from cosmic-randr
+# 1. Read enabled Wayland outputs & geometry from cosmic-randr (strip ANSI escapes)
 outputs = []
 try:
     raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=2)
@@ -60,11 +63,10 @@ except Exception:
 if not outputs:
     sys.exit(0)
 if len(outputs) == 1:
-    print(outputs[0]["name"])
+    print(f"{outputs[0]['name']} 0")
     sys.exit(0)
 
-# 2. Detect exact monitor under physical mouse pointer via invisible GtkLayerShell enter-notify (~80ms)
-def match_geo(gx, gy, gw, gh):
+def match_output(gx, gy, gw, gh):
     for o in outputs:
         if o["x"] == gx and o["y"] == gy:
             return o["name"]
@@ -73,7 +75,8 @@ def match_geo(gx, gy, gw, gh):
             return o["name"]
     return None
 
-picked = None
+picked_name = None
+picked_geo = None
 try:
     import gi
     gi.require_version("Gtk", "3.0")
@@ -125,10 +128,11 @@ try:
             w.destroy()
 
         if hit[0]:
-            picked = match_geo(*hit[0])
+            picked_geo = hit[0]
+            picked_name = match_output(*hit[0])
 
         # Fallback: NULL-monitor layer surface (compositor's active/focused output)
-        if not picked:
+        if not picked_name:
             w0 = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
             w0.set_default_size(1, 1)
             w0.set_app_paintable(True)
@@ -146,12 +150,42 @@ try:
                 m = disp.get_monitor_at_window(gw)
                 if m:
                     g = m.get_geometry()
-                    picked = match_geo(g.x, g.y, g.width, g.height)
+                    picked_geo = (g.x, g.y, g.width, g.height)
+                    picked_name = match_output(*picked_geo)
             w0.destroy()
 except Exception:
     pass
 
-print(picked or outputs[0]["name"])
+picked_name = picked_name or outputs[0]["name"]
+
+# 2. Map picked_name -> exact Qt6 QGuiApplication.screens() index so `flameshot screen -n <idx>` always matches!
+qt_idx = 0
+try:
+    from PyQt6.QtGui import QGuiApplication
+    qapp = QGuiApplication([])
+    screens = qapp.screens()
+    found_qt = None
+    for idx, s in enumerate(screens):
+        if s.name() == picked_name:
+            found_qt = idx
+            break
+    if found_qt is None and picked_geo is not None:
+        gx, gy, gw, gh = picked_geo
+        for idx, s in enumerate(screens):
+            sg = s.geometry()
+            if sg.x() == gx and sg.y() == gy:
+                found_qt = idx
+                break
+    if found_qt is not None:
+        qt_idx = found_qt
+except Exception:
+    # Fallback: sort outputs by x position (matches Wayland/Qt order)
+    for idx, o in enumerate(sorted(outputs, key=lambda item: (item["x"], item["y"]))):
+        if o["name"] == picked_name:
+            qt_idx = idx
+            break
+
+print(f"{picked_name} {qt_idx}")
 PY
 }
 
@@ -172,8 +206,8 @@ case "$MODE" in
     ;;
 
   monitor|screen)
-    OUT="$(detect_cursor_output)"
-    if [ -n "$OUT" ]; then
+    read -r OUT _QT_IDX <<< "$(detect_cursor_info)"
+    if [ -n "${OUT:-}" ]; then
       grim -o "$OUT" "$SAVE_FILE" 2>/dev/null
     else
       grim "$SAVE_FILE" 2>/dev/null
@@ -185,11 +219,16 @@ case "$MODE" in
     ;;
 
   area|*)
+    read -r _OUT QT_IDX <<< "$(detect_cursor_info)"
     TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-XXXXXX.png")"
     trap 'rm -f "$TMP_PNG"' EXIT
-    # Keep your familiar Flameshot UI (zero portal popup via XDG_CURRENT_DESKTOP=Sway,
-    # single-MIME wl-copy --type image/png in ~15ms with zero wl-clip-persist stall)
-    XDG_CURRENT_DESKTOP=Sway flameshot gui --raw > "$TMP_PNG" 2>/dev/null || true
+    # Pre-select cursor's Qt screen index (-n) + --edit -> opens familiar Flameshot UI
+    # directly on that monitor and SKIPS Flameshot's multi-monitor picker completely!
+    if [ -n "${QT_IDX:-}" ]; then
+      XDG_CURRENT_DESKTOP=Sway flameshot screen -n "$QT_IDX" --edit --raw > "$TMP_PNG" 2>/dev/null || true
+    else
+      XDG_CURRENT_DESKTOP=Sway flameshot gui --raw > "$TMP_PNG" 2>/dev/null || true
+    fi
     if [ -s "$TMP_PNG" ] && head -c 4 "$TMP_PNG" | grep -q $'\x89PNG'; then
       wl-copy --type image/png < "$TMP_PNG"
       cp -f "$TMP_PNG" "$SAVE_FILE"
