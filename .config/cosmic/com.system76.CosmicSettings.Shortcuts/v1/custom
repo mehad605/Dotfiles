@@ -63,12 +63,11 @@
     ): Maximize,
     (
         modifiers: [
-            Ctrl,
-            Shift,
+            Alt,
         ],
         key: "space",
-        description: Some("Handy Toggle Dictation"),
-    ): Spawn("handy --toggle-transcription"),
+        description: Some("Handy Voice Dictation (Toggle)"),
+    ): Spawn("sh -c \"$HOME/.local/bin/handy-toggle\""),
     (
         modifiers: [
             Alt,

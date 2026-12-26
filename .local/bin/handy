@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Wrapper to launch the extracted Handy AppImage cleanly on COSMIC Wayland.
+set -euo pipefail
+
+APP_ROOT="$HOME/.local/opt/handy/squashfs-root"
+APP_RUN="$APP_ROOT/AppRun"
+
+if [ ! -x "$APP_RUN" ]; then
+  echo "Handy is not installed yet. Run: handy-setup --install" >&2
+  exit 1
+fi
+
+# Force CPU-only ONNX execution on hybrid laptops so NVIDIA dGPU stays at 0W RTD3 sleep
+export CUDA_VISIBLE_DEVICES=""
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+
+exec "$APP_RUN" "$@"

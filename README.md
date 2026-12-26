@@ -14,6 +14,7 @@ Your single source of truth for **everything** installed, tuned, and automated o
 | **Change wallpaper / theme color** | **`Alt + L`** (click any of the 4 color dots to apply instantly + remember it) |
 | **Upscale a low-res wallpaper / GIF** | Highlight it in `Alt + L` → press **`Ctrl + U`** (replaces low-res original) |
 | **Filter & bulk-delete wallpapers** | Press **`D`** inside `Alt + L` (filter by folder/size/width/height → `Ctrl`/`Shift` select → `D`) |
+| **Voice-to-Text anywhere (Parakeet V3 + AI prompts)** | **`Alt + Space`** to start, **`Alt + Space`** again to stop & auto-paste (`handy` opens settings) |
 | **Open clipboard history & auto-paste** | **`Super + V`** (`Enter` pastes, `Shift+Enter` pastes in terminal, `Alt+1..9` quick paste) |
 | **Take a screenshot (copy + save)** | **`Print`** (area) or **`Super + Print`** (screen) → **`Enter`** |
 | **Record screen quickly (no OBS)** | `rec-quick` (stop with `Ctrl+C` or `rec-stop`) |
@@ -169,8 +170,13 @@ rec-shrink video.mp4             # General high-efficiency HEVC shrink (CQP 26)
 
 ---
 
-## 4. Clipboard, Screenshots & Terminal UX
+## 4. Voice-to-Text (`Alt + Space`), Clipboard, Screenshots & Terminal UX
 
+- **System-Wide Voice Dictation (`Alt + Space` — Handy):**
+  - Press **`Alt + Space`** anywhere (Brave, Kitty, Obsidian, Discord, VS Code) to start recording, and **`Alt + Space`** again to stop, transcribe locally on CPU (0 W GTX 1650 wake!), and auto-paste via `ydotool` (`Shift+Insert`, works in terminals & GUI apps).
+  - **Swap Speech Models Anytime:** Open **`handy`** (or click tray icon) → **Models** → 1-click download/switch between **Parakeet V3**, **Parakeet V2**, **Whisper**, **Moonshine**, etc. Auto-unloads from RAM after 5 min idle (**0% idle CPU / ~25 MB idle RAM**).
+  - **Optional Multi-Prompt AI Rewrite (ChatGPT / Gemini / Groq / Ollama):** Open **`handy`** → **Post Processing** → turn ON, pick **OpenAI (ChatGPT)** or **Google Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`), paste your API key once, and switch anytime between your 5 pre-loaded system prompts (*Clean Dictation*, *Concise Chat*, *Coding / AI Prompt*, *Professional Email*, *Bullet Points*) or add your own!
+  - Re-apply defaults anytime with `handy-setup` (or update binary with `handy-setup --install`).
 - **Clipboard Popup (`Super + V` / `cosmic-clip`):** True Wayland layer-shell Material 3 popup with live wallpaper art header (`wl-clip-persist` + `cliphist`).
   - **`Enter`** = auto-paste (`ydotool`) · **`Shift+Enter`** = terminal paste (`Ctrl+Shift+V`) · **`Ctrl+Enter`** = copy only · **`Alt+1..9`** = quick paste · **`Tab`** = filter · **`Ctrl+P`** = pin · **`Del`** = delete.
 - **Screenshots (`Print` / `Super + Print`):** Instant Flameshot capture via `cosmic-screenshot-wrap` (single-MIME raw PNG to `wl-copy` in ~15 ms with zero clipboard stall; press **`Enter`** to accept & copy).

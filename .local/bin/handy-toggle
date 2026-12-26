@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# COSMIC Wayland Alt+Space toggle for Handy:
+#   - If Handy is already running -> sends --toggle-transcription instantly (press once to record, again to stop & paste)
+#   - If Handy isn't running yet -> launches it hidden, waits briefly for IPC, then starts recording!
+set -euo pipefail
+
+HANDY_BIN="$HOME/.local/bin/handy"
+[ -x "$HANDY_BIN" ] || exit 1
+
+if pgrep -x handy >/dev/null 2>&1; then
+  exec "$HANDY_BIN" --toggle-transcription
+fi
+
+nohup "$HANDY_BIN" --start-hidden >/dev/null 2>&1 &
+for _ in $(seq 1 30); do
+  if pgrep -x handy >/dev/null 2>&1; then
+    sleep 0.6
+    exec "$HANDY_BIN" --toggle-transcription
+  fi
+  sleep 0.1
+done

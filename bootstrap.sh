@@ -361,6 +361,9 @@ step_brave_config() {
   if command -v obs >/dev/null 2>&1 && [ -x "$HOME/.local/bin/obs-setup-apply" ]; then
     "$HOME/.local/bin/obs-setup-apply" || true
   fi
+  if [ -x "$HOME/.local/bin/handy-setup-apply" ]; then
+    "$HOME/.local/bin/handy-setup-apply" || true
+  fi
 }
 
 step_gaming() {

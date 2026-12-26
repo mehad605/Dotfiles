@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Handy Voice Dictation
+Comment=Start Handy hidden in background for Alt+Space voice dictation
+Exec=sh -c "$HOME/.local/bin/handy --start-hidden"
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
