@@ -1,133 +1,224 @@
-# my-rig — Cross-Platform Machine Setup & Optimization Engine
+# my-rig — Personal Owner's Manual & Cross-Platform Setup Engine
 
-Personal provisioning, optimization, Material You theming, and automated maintenance engine for **CachyOS + COSMIC**, **Universal Linux** (`--universal`), and **Windows 10/11** (`windows/`). Everything on Linux is GNU Stow-ready (`~`) with mirrored `/etc/` templates (`system/etc/`).
+Your single source of truth for **everything** installed, tuned, and automated on your **CachyOS + COSMIC** laptop, **Universal Linux** (`--universal`), and **Windows 10/11** (`windows/`). Everything on Linux is GNU Stow-managed (`~`) with mirrored `/etc/` templates (`system/etc/`).
 
-- **Troubleshooting & full WHY/HOW manifest:** [SYSTEM_NOTES.md](SYSTEM_NOTES.md) (or run `system-explain --full`)
-- **For AI agents setting up another machine from this repo:** [AGENTS.md](AGENTS.md)
+- **Deep technical WHY/HOW manifest (for troubleshooting):** [SYSTEM_NOTES.md](SYSTEM_NOTES.md) (or run `system-explain --full`)
+- **Instructions for AI agents deploying this repo onto any machine:** [AGENTS.md](AGENTS.md)
 
 ---
 
-## Fresh CachyOS + COSMIC Restore (One Command)
+## Quick Lookup — What Do I Press or Type?
 
+| I want to… | Press / Type |
+|---|---|
+| **Change wallpaper / theme color** | **`Alt + L`** (click any of the 4 color dots to apply instantly + remember it) |
+| **Upscale a low-res wallpaper / GIF** | Highlight it in `Alt + L` → press **`Ctrl + U`** (replaces low-res original) |
+| **Filter & bulk-delete wallpapers** | Press **`D`** inside `Alt + L` (filter by folder/size/width/height → `Ctrl`/`Shift` select → `D`) |
+| **Open clipboard history & auto-paste** | **`Super + V`** (`Enter` pastes, `Shift+Enter` pastes in terminal, `Alt+1..9` quick paste) |
+| **Take a screenshot (copy + save)** | **`Print`** (area) or **`Super + Print`** (screen) → **`Enter`** |
+| **Record screen quickly (no OBS)** | `rec-quick` (stop with `Ctrl+C` or `rec-stop`) |
+| **Record with OBS Studio** | Open **OBS** → pick Scene `1`–`4` → **`F9`** Start/Stop · **`F10`** Pause · **`F8`** Save last 60s |
+| **Mute mic in OBS** | **`Ctrl + Shift + M`** |
+| **Trim a recording (0.1s, lossless)** | `rec-trim <file.mp4> 00:05 01:20` |
+| **Shrink a recording for Discord/WhatsApp** | `rec-shrink <file.mp4> 9.5` |
+| **Open Recordings folder** | `rec-open` (or `rec-list` in terminal) |
+| **Play audio on wired + Bluetooth at once** | `audio-dual-on` / `audio-dual-off` (or visual patchbay: `qpwgraph`) |
+| **Mark current Wi-Fi as Home (save power on AC)** | `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) — independent lists |
+| **Force 60 Hz / 144 Hz or Turbo ON / OFF** | `hz60` / `hz144` · `turbo-on` / `turbo-off` · `refresh-status` · `turbo` |
+| **Check GPU mode / switch Hybrid / Integrated** | `gpu-status` · `hybrid` · `integrated` · `dedicated` |
+| **Toggle Gaming FPS HUD (MangoHud)** | **`RightShift + F12`** |
+| **Free disk space safely / check duplicates** | `clean-preview` · `clean-system` · `runtime-audit` |
+| **Dump full live system state for troubleshooting** | `system-explain --full` |
+
+---
+
+## 1. Fresh Machine Restore (One Command)
+
+### Linux (CachyOS + COSMIC or Universal Linux)
 ```bash
 git clone https://github.com/mehad605/my-rig ~/my-rig
-~/my-rig/bootstrap.sh               # Full restore (auto-resumes if interrupted; multi-run drift check after completion)
-~/my-rig/bootstrap.sh --universal   # Universal optimizations ONLY (any distro / any DE or WM — skips COSMIC configs)
+~/my-rig/bootstrap.sh               # Full restore (live TrueColor TUI; auto-resumes if interrupted; drift check on re-run)
+~/my-rig/bootstrap.sh --universal   # Any distro / any DE or WM (skips COSMIC-only configs, keeps all universal tweaks)
 ~/my-rig/bootstrap.sh --minimal     # Skip heavy apps (Android Studio, Flutter, LM Studio, LibreOffice, OBS)
-~/my-rig/bootstrap.sh --gaming      # Include optional Gamer Setup without prompting (or --no-gaming to skip)
-~/my-rig/bootstrap.sh --check       # Read-only drift & status check (shows uninstalled apps / changed configs)
-~/my-rig/bootstrap.sh --demo        # Preview the live TrueColor TUI dashboard safely (no changes)
-~/my-rig/bootstrap.sh --no-tui      # Plain scrolling text mode instead of the live TUI
-~/my-rig/bootstrap.sh --reset-state # Clear saved checkpoint and run from step 1
+~/my-rig/bootstrap.sh --gaming      # Include Gamer Setup without prompting (or --no-gaming to skip)
+~/my-rig/bootstrap.sh --check       # Read-only audit: shows missing apps or modified configs
+~/my-rig/bootstrap.sh --demo        # Safely preview the live TUI dashboard (makes zero changes)
+~/my-rig/bootstrap.sh --no-tui      # Plain scrolling terminal output instead of TUI
+~/my-rig/bootstrap.sh --reset-state # Clear saved resume checkpoint and run from step 1
 ```
 
-To install/update just the curated apps later:
-
+Other handy restore commands:
 ```bash
-~/my-rig/install-apps.sh
+~/my-rig/install-apps.sh            # Install/update only the curated software list (uses fastest mirrors + 10 parallel downloads)
+cd ~/my-rig && stow --restow -t ~ . # Re-link home dotfiles only (no package install or /etc/ changes)
 ```
 
-If you only need to re-link your home configs (no package install or `/etc/` copy):
+#### What `bootstrap.sh` Restores Automatically
+- **Core, Desktop, Dev & Recording Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `kitty`, `rofi`, `cliphist`, `wl-clipboard`, `wl-clip-persist`, `ydotool`, `gtk-layer-shell`, `flameshot`, `qpwgraph`, `pwvucontrol`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `bat`, `fzf`, `ripgrep`, `zoxide`, `jq`, `imagemagick`, `rate-mirrors`, `profile-sync-daemon`, `micro`, `asusctl`, `envycontrol`, `brave-bin`, `zen-browser-bin`, `obs-studio-browser`, `obs-vkcapture`, `obs-pipewire-audio-capture`, `gpu-screen-recorder`, `android-tools`, `scrcpy`, and more.
+- **Parallel Asset Downloads:** Clones `MoreWaita` icons, downloads `realesrgan-ncnn-vulkan`, clones static-only `aesthetic-wallpapers` (skipping GIFs via blobless sparse-checkout) into `Pictures/Wallpapers/aesthetic-wallpapers`, and clones your 4 GitHub Brave extensions — all concurrently.
+- **System `/etc/` Optimizations (`system/etc/`):**
+  - `powertop.service` + `99-disable-mouse-autosuspend.rules` (PCI/USB power saving while keeping all USB HID mice lag-free)
+  - `intel-turbo.conf` (`wheel`-writable `no_turbo` — zero sudo needed) & `99-powercap.rules` (non-root Intel RAPL power readings)
+  - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0 W idle sleep + proper suspend/resume)
+  - `i2c-dev.conf` (HDMI DDC external monitor brightness) & `asusd.ron` (80% battery charge cap + `LowPower` on battery / `Performance` on AC)
+  - `brave/policies/managed/debloat-performance.json` & `extensions.json` (kills Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, auto-installs 14 curated Web Store extensions)
+- **App Auto-Configuration:** Runs `brave-apply-config` (hardware VA-API video decode, GTK dark theme, vertical tabs, 9 Shields adblock lists, 4 GitHub extensions) and `obs-setup-apply` (`Studio_HQ_Small` + `Studio_Easy`).
+- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `cosmic-clean-user.timer`, `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool`, `psd`, `awww-daemon`.
 
-```bash
-cd ~/my-rig && stow --restow -t ~ .
-```
-
-### What `bootstrap.sh` Restores Automatically
-- **Packages:** `stow`, `awww`, `matugen`, `papirus-icon-theme`, `python-pyqt6`, `python-pillow`, `qt6-wayland`, `powertop`, `thermald`, `networkmanager`, `upower`, `eza`, `ddcutil`, `asusctl`, `envycontrol`
-- **Icons & Upscaler:** Clones `MoreWaita` into `~/.local/share/icons/MoreWaita` and downloads `realesrgan-ncnn-vulkan` into `~/my-rig/.local/share/cosmic-wallpicker/realesrgan/`
-- **Home Configs (`stow`):** Zsh (live green history dropdown + `Ctrl+↑/↓`), `.aliases`, COSMIC settings (`1px` active border/gaps, `Alt+L`, `Super+V`, `Print`), Kitty, Rofi, WallPicker + Matugen theme sync, `cosmic-clip`, `cosmic-screenshot-wrap`, `cosmic-auto-refresh`, `cosmic-auto-turbo`, `awww-daemon` autostart
-- **System `/etc/` Configs (`system/etc/`):**
-  - `powertop.service` + `99-disable-mouse-autosuspend.rules` (all USB HID boot mice exempt from autosuspend)
-  - `intel-turbo.conf` (`wheel`-writable `no_turbo`, no sudo needed)
-  - `99-powercap.rules` (non-root Intel RAPL power stats)
-  - `80-nvidia-pm.rules` & `nvidia.conf` (Hybrid RTD3 ~0W idle + proper sleep)
-  - `i2c-dev.conf` (HDMI DDC monitor brightness)
-  - `asusd.ron` (80% battery charge cap + LowPower on battery / Performance on AC)
-  - `brave/policies/managed/debloat-performance.json` & `extensions.json` (disables Rewards/Wallet/Leo/News/Talk/VPN/Tor/P3A/Background Mode, enables Energy Saver on battery + Memory Saver, and silently installs 14 curated Web Store extensions)
-  - `brave-apply-config` & `brave-sync-extensions` (auto-detects Intel/AMD VA-API video decode flags, clones your 4 GitHub extensions, applies sanitized UI/GTK-theme/vertical-tabs/adblock defaults from `brave-profile-defaults.json`, and includes sanitized JSON presets in `.config/brave-extension-configs/`)
-- **Wallpapers:** Automatically clones `aesthetic-wallpapers` (static images only, skipping GIFs via blobless sparse-checkout) into `$(xdg-user-dir PICTURES)/Wallpapers/aesthetic-wallpapers` if missing
-- **Services Enabled:** `powertop`, `thermald`, `asusd`, `paccache.timer`, `btrfs-dedup.timer`, `nvidia-suspend/resume/hibernate`, `cosmic-auto-refresh` (user), `cosmic-auto-turbo` (user), `cosmic-clean-user.timer` (user), `wl-clip-persist`, `cliphist-text`, `cliphist-image`, `ydotool` (user), `psd` (user), `awww-daemon`
-
-### One-Time Manual Steps After Fresh Install
-1. **Home Wi-Fi (when at home):** Run `add-wifi` (60 Hz) and/or `add-wifi-cpu` (Turbo OFF) once while connected.
-2. **Hybrid GPU (if fresh install isn't in RTD3 hybrid yet):** Run `hybrid` and reboot once.
+#### One-Time Manual Steps After a Fresh Linux Install
+1. **Mark your Home Wi-Fi (when at home):** Run `add-wifi` (for 60 Hz) and/or `add-wifi-cpu` (for Turbo OFF) once while connected.
+2. **Verify Hybrid GPU mode:** Run `gpu-status`; if not in hybrid RTD3 yet, run `hybrid` and reboot once.
 3. **Optional Brave Extension Presets:** Import any local-only presets you want from `~/.config/brave-extension-configs/` (or sign into Brave Sync).
 
 ---
 
-## Fresh Windows 10/11 Restore (One Command)
-
-Run in an elevated PowerShell window:
-
+### Windows 10/11 Restore (One Command in Elevated PowerShell)
 ```powershell
 git clone https://github.com/mehad605/my-rig $HOME\my-rig
 cd $HOME\my-rig
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (auto-resumes; multi-run drift check)
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1                  # Full restore (resumable + drift check + TUI)
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Minimal         # Skip Android Studio, LibreOffice, OBS
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Gaming          # Include optional Gamer Setup (Steam, Heroic, Ludusavi)
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Gaming          # Include Steam, Heroic, Ludusavi
 powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Check           # Read-only drift & status audit
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Demo            # Preview the live TUI dashboard safely
-powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Also disable telemetry, Ad ID & background UWP bloat
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -Demo            # Preview the live TUI safely
+powershell -ExecutionPolicy Bypass -File .\windows\bootstrap.ps1 -HardenPrivacy   # Disable telemetry, Ad ID & UWP bloat
 ```
-
-What `windows/bootstrap.ps1` sets up automatically (sharing the exact same Brave policies & configs as Linux):
-- **Curated Apps (`winget` with fast `wininet` downloader):** Windows Terminal, PowerShell 7, Git, `gh`, `fzf`, `rg`, `zoxide`, `bat`, `eza`, `uv`, Node LTS, Go, Rust, JDK 21, ADB, `scrcpy`, Brave, Zen, Obsidian, KeePassXC, Anki, VLC, `yt-dlp`, qBittorrent, LocalSend, KDE Connect, ProtonVPN, VS Code (+ Android Studio, LibreOffice, OBS unless `-Minimal`; + Steam, Heroic, Ludusavi if `-Gaming`).
-- **Brave Browser (Single Source of Truth):** Applies `debloat-performance.json` & `extensions.json` to `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave`, clones your 4 personal GitHub extensions, and merges sanitized UI/adblock defaults (`brave-profile-defaults.json`).
-- **Power & Battery:** Disables CPU Turbo Boost on battery (`powercfg PERFBOOSTMODE=0` on DC, enabled on AC).
-- **Runtime Sharing:** Copies `.gradle/gradle.properties` (no duplicate JDK downloads) and sets `UV_PYTHON_PREFERENCE=system`.
-- **Live Autocomplete Shell (`windows/profile.ps1`):** `PSReadLine` `ListView` live history dropdown as you type + `Ctrl+↑/↓` history stepping + `zoxide`.
-- **Weekly Safe Auto-Cleaner (`windows/clean-system.ps1`):** Registers AC-only Sunday task `DotfilesWeeklyClean` (`clean-preview`, `clean-system`).
-- **Privacy & Permissions Monitor (`windows/privacy-permissions.ps1`):** Audits Camera/Mic/Location/Startup/Telemetry (`privacy-audit`, `privacy-harden`, `-Revert`).
-- **Runtime Duplicate Auditor (`windows/runtime-audit.ps1`):** Interactive duplicate JDK/Python/Node/Gradle cleanup (`runtime-audit`).
-- **Wallpapers:** Clones `aesthetic-wallpapers` (static images only, excluding GIFs) into `Pictures\Wallpapers\aesthetic-wallpapers` in parallel with GitHub extensions.
+Shares the exact same Brave policies/extensions/defaults as Linux, configures fast `winget` (`wininet`), disables CPU Turbo on battery, enforces shared Gradle/Python runtimes, installs `PSReadLine` live history autocomplete (`windows/profile.ps1`), weekly AC-only auto-cleaning (`clean-preview`/`clean-system`), privacy auditing (`privacy-audit`/`privacy-harden`), runtime dedup (`runtime-audit`), and static-only `aesthetic-wallpapers`.
 
 ---
 
-## Daily Commands & Shortcuts
+## 2. Recording Studio — "Me-Proof" Step-by-Step Guide
 
-### Wallpaper, Clipboard, Screenshots & Terminal UX
-- **`Alt + L`** (or `wallpicker`) — Open COSMIC WallPicker (parallelogram / M3 carousel, `Tab` swaps folders, type anywhere to search, `←/→` navigate, `Enter` applies with circular ripple + full Matugen theme across COSMIC, MoreWaita folders, GTK, Kitty, Rofi, VS Code; `Ctrl+U` runs the hardware-agnostic adaptive upscaler — auto-selects `realesrgan-x4plus` on high-end ≥8 GB dGPUs, fast `realesr-animevideov3` on mid dGPUs/battery/iGPUs, or CPU Lanczos fallback when no Vulkan GPU is present — replacing low-res originals for both static images and animated GIFs/WebPs with live progress & preview playback; `D` opens the Filter & Batch-Delete Manager with Folder/Type/Size/Width/Height filters & Ctrl/Shift multi-select).
-- **`Super + V`** (or `cosmic-clip`) — Open true Wayland layer-shell Material 3 Clipboard Popup (live wallpaper Cairo art header, backed by `wl-clip-persist` + `cliphist`, full-text fuzzy search, split preview, `Enter` auto-pastes via `ydotool`, `Shift+Enter` terminal paste, `Ctrl+Enter` copy-only, `Alt+1..9` quick paste, `Tab` filter, `Ctrl+P` pin, `Del` delete).
-- **`Print`** / **`Super + Print`** — Instant Flameshot area / monitor screenshot (`cosmic-screenshot-wrap` pipes single-MIME raw PNG to `wl-copy` in ~15 ms with zero clipboard stall and saves to `Screenshots/`).
-- **Kitty / Zsh Live Autocomplete** — Typing immediately shows a crisp green `fzf-tab`-styled history dropdown (`↓`/`↑`/`Tab` navigate, `Ctrl+↑`/`Ctrl+↓` step backward/forward through full chronological history, `Ctrl+R` opens full fuzzy `fzf` history).
-- `theme-sync <image>` — Re-run full Matugen theme sync manually on any image (uses native Android Material You `matugen` extraction + auto Silver/Charcoal detection, and shows all 4 native extracted Material You swatch dots in `Alt + L` for optional 1-click / `Alt+1..4` overrides; or force anytime with `theme-silver`, `theme-charcoal`, `theme-auto`, `--index 0..3`, or via the `Theme` button).
+Everything is pre-configured for **highest visual crispness at the smallest file size**, with **zero fiddling required**.
 
-### Refresh Rate (Independent AC + Wi-Fi List)
-- **Rules:** Battery = `60 Hz` | AC + home Wi-Fi = `60 Hz` | AC + other Wi-Fi = `144 Hz`
-- `add-wifi` — Add current Wi-Fi as home (60 Hz) & switch immediately
-- `remove-wifi "<SSID>"` — Remove Wi-Fi from 60 Hz list
-- `refresh-status` — Show current Hz, power, Wi-Fi & 60 Hz list
-- `hz60` / `hz144` — Force 60 Hz or 144 Hz right now
+### Where Do My Recordings Go?
+- Always saved to **`~/Shared_Storage/Videos/Recordings`** (or `~/Videos/Recordings` on machines without `Shared_Storage`).
+- Named cleanly without spaces: `2026-12-26_20-15-00.mp4` (OBS) or `Quick_2026-12-26_20-15-00.mp4` (`rec-quick`).
+- Run **`rec-open`** to open the folder in Files, or **`rec-list`** to see recent clips + sizes in terminal.
 
-### Intel CPU Turbo Boost (Independent AC + Wi-Fi List)
-- **Rules:** Battery = **always OFF** | AC + CPU home Wi-Fi = **OFF** | AC + other Wi-Fi = **ON**
-- `add-wifi-cpu` — Add current Wi-Fi as CPU low-power (Turbo OFF) & apply immediately
-- `remove-wifi-cpu "<SSID>"` — Remove Wi-Fi from Turbo-OFF list
-- `turbo` / `turbo-status` — Show Turbo state, power, Wi-Fi & Turbo-OFF list
-- `turbo-on` / `turbo-off` — Force Turbo ON or OFF right now (no sudo)
+### Option A — Ultra-Fast 10-Second Clip (Don't Even Open OBS)
+Need a quick bug report, tutorial snippet, or demo?
+1. Run **`rec-quick`** in terminal (or `rec-quick --no-mic` if you don't want your mic recorded).
+2. Pick your screen or window in the popup — it starts recording immediately in **Hardware HEVC VFR** (`<1%` CPU, tiny file size, both Desktop + Mic audio).
+3. Press **`Ctrl + C`** (or run **`rec-stop`** from another terminal) to finish — it prints the exact file path and size.
 
-### Recording Studio (OBS Studio + Quick Side Tools)
-Run `obs-setup` anytime (auto-run by `bootstrap.sh`) to apply the portable, hardware-agnostic **`Studio_HQ_Small`** profile & **`Studio_Easy`** beginner scene collection:
-- **Highest Quality / Smallest Size:** Hardware **Intel QuickSync VA-API HEVC (H.265) CQP 22** (auto-falls back to NVENC HEVC / H.264 / x264 on other hardware) inside **crash-proof Hybrid MP4** (`1080p60`, ~15–35 MB/min, 0 W NVIDIA wake on hybrid laptops).
-- **3-Track Smart Audio (`libfdk_aac` 160 kbps):** Track 1 = **Combined Mix** (plays both Desktop + Mic immediately on YouTube/Discord/VLC), Track 2 = Desktop Only, Track 3 = Mic Only — plus pre-configured **Studio Mic Filter Chain** (RNNoise AI noise suppression, Noise Gate, Compressor, `-2 dB` Safety Limiter).
-- **4 Beginner Scenes:** `1. Full Screen` · `2. Single Window` · `3. Game Capture` (`obs-vkcapture` + optional per-app PipeWire audio) · `4. Screen + Webcam` (webcam hidden by default until you click its eye icon).
-- **Global Hotkeys:** **`F9`** Start/Stop Recording · **`F10`** Pause/Resume · **`F8`** Save last 60s Instant Replay · **`Ctrl+Shift+M`** Mute/Unmute Mic.
-- **Recordings Storage:** Saved to `~/Shared_Storage/Videos/Recordings` (symlinked at `~/Videos/Recordings`).
-- **Quick Side Commands:** `rec-quick` / `rec-stop` (ultra-light `<1%` CPU `gpu-screen-recorder` HEVC VFR clip without opening OBS) · `rec-trim <file> <start> [end]` (0.1s lossless trim) · `rec-shrink <file> [target_MB]` (hardware HEVC shrink for 10 MB Discord/WhatsApp) · `rec-open` / `rec-list`.
+### Option B — Full Recording Studio (OBS Studio)
+Just open **OBS Studio**. Profile **`Studio_HQ_Small`** and Scene Collection **`Studio_Easy`** are already active:
 
-### Optional Gamer Setup (`install-gaming.sh` / `--gaming`)
-Asked automatically on first run of `bootstrap.sh` (or run `~/my-rig/install-gaming.sh` anytime):
-- **Stack:** `cachyos-gaming-meta` (`proton-cachyos-slr`, `wine-cachyos-opt`, `umu-launcher`, `winetricks`, `protontricks`, 32/64-bit Vulkan & audio libs), `steam`, `heroic-games-launcher` (Epic/GOG/Amazon), `faugus-launcher` (minimalist runner for standalone `.exe` games), `gamescope` (FSR upscaling & Wayland fullscreen fix), `mangohud` + `lib32-mangohud`, `protonup-qt`, `ludusavi-bin`, plus `/etc/sysctl.d/99-gaming.conf` (`vm.max_map_count=2147483642`).
-- **Launch wrapper (`game-auto-gpu`):** Put `game-auto-gpu %command%` (or `MANGOHUD=1 game-auto-gpu %command%`) in Steam / Heroic / Faugus launch options — auto-offloads OpenGL + Vulkan/DXVK to NVIDIA GTX 1650 in hybrid mode, enables NVAPI, and chains CachyOS `game-performance`.
-- **MangoHud:** Ultra-compact single-row horizontal HUD at top-left (`FPS + 1% Low`, `ms`, `GPU % / °C / VRAM`, `CPU % / °C`, `RAM`) — press **`RightShift + F12`** to toggle on/off.
-- **Ludusavi (`ludusavi-configure`):** Dark theme, `zstd` compressed backups (3 snapshots, store screenshots excluded) saved to `~/Shared_Storage/000-backup/ludusavi`, auto-scanning Steam, Heroic, and `~/Shared_Storage/Games`.
+#### Step 1: Pick One of the 4 Scenes (Bottom-Left Box)
+| Scene | When to Use It |
+|---|---|
+| **`1. Full Screen`** | Recording your entire desktop, browser, coding, or tutorials |
+| **`2. Single Window`** | Recording **only one app window** (hides notifications & everything else) |
+| **`3. Game Capture`** | Recording Vulkan/OpenGL games at max FPS (`obs-vkcapture`) + optional single-app audio |
+| **`4. Screen + Webcam`** | Full screen with a neatly sized bottom-right facecam (**camera is OFF by default** — click the eye icon next to `Webcam` when you want it on) |
 
-### GPU, Touchpad, Battery & Auto-Maintenance
-- `integrated` / `hybrid` / `dedicated` / `gpu-status` — EnvyControl GPU mode switching & RTD3 status
-- `touchpad-auto` / `touchpad-off` / `touchpad-on` — Native COSMIC touchpad control (`DisabledOnExternalMouse` by default)
-- `asusctl battery limit 80` — Battery charge cap (already set to 80%)
-- `audio-status` / `audio-dual-on` / `audio-dual-off` / `audio-route <app> <sink>` — PipeWire CLI audio control (plus visual `qpwgraph` patchbay & `pwvucontrol` mixer)
-- `clean-system` / `clean-preview` — Run (or dry-run) the safe cache cleaner manually; runs automatically every week via `cosmic-clean-user.timer` + `paccache.timer` + `btrfs-dedup.timer` (AC-only)
-- `runtime-audit` — Interactive check for duplicate JDK/Node/Python/Rust/CLI versions (choose keep vs remove)
-- `system-explain` (`--full`) — Self-documenting live status & troubleshooting dump for you or any future AI (full docs in `SYSTEM_NOTES.md`)
+#### Step 2: Hit Record (Hotkeys Work Even When OBS Is Minimized!)
+- **`F9`** — Start / Stop Recording
+- **`F10`** — Pause / Resume Recording
+- **`F8`** — Save **Instant Replay** (last 60 seconds! Click *Start Replay Buffer* before gaming/working; uses RAM only, zero disk wear until you press `F8`)
+- **`Ctrl + Shift + M`** — Mute / Unmute Microphone
+
+#### Why Your OBS Files Look Crisp & Stay Small (Under the Hood)
+- **Hardware HEVC (H.265) CQP 22 (`1080p60`):** Uses **Intel QuickSync VA-API** on hybrid laptops (`hevc_ffmpeg_vaapi_tex`, ~15–35 MB/min on desktop — ~50% smaller than H.264 — and **0 W NVIDIA wake**, so it even works on battery!). On other hardware, `obs-setup` auto-selects NVENC HEVC → VA-API H.264 → x264.
+- **Crash-Proof Hybrid MP4:** If your laptop crashes or loses power mid-recording, the `.mp4` is **still playable** — yet it uploads directly to Discord, YouTube, WhatsApp, VLC, and editors with zero converting.
+- **3-Track Smart Audio (`libfdk_aac` 160 kbps):**
+  - **Track 1 (Combined Mix):** Desktop + Mic mixed together → **just upload or play it directly anywhere and both voices & sound work immediately.**
+  - **Track 2 (Desktop Only)** & **Track 3 (Mic Only):** Kept separate inside the same `.mp4` in case you ever edit it later and want to lower game volume without touching your voice.
+- **Studio Mic Filter Chain (Pre-Applied on `Microphone (Studio)`):**
+  1. **AI Noise Removal (`RNNoise`)** — kills laptop fan noise, keyboard clacks, and room hum live.
+  2. **Noise Gate** — silences background between sentences.
+  3. **Voice Compressor** — evens out quiet and loud speech.
+  4. **Safety Limiter (`-2 dB`)** — stops audio clipping/distortion completely.
+
+#### Step 3: Trim or Shrink in One Second (No Heavy Video Editor Needed)
+```bash
+rec-trim video.mp4 00:05 01:20   # Instant 0.1s LOSSLESS cut (keeps 00:05 -> 01:20, zero quality loss)
+rec-shrink video.mp4 9.5         # Hardware HEVC shrink to fit under 10 MB for free Discord / WhatsApp!
+rec-shrink video.mp4             # General high-efficiency HEVC shrink (CQP 26)
+```
+
+#### Quick Troubleshooting (OBS)
+- **First time clicking Scene 1 or 2 and preview is black?** Double-click `Full Screen (PipeWire)` (or `Single Window`) in Sources → click **Select Screen / Window** once. COSMIC remembers it after that.
+- **Want to capture a game cleanly in Scene 3?** Set the game's launch option to `obs-gamecapture game-auto-gpu %command%`.
+- **Want to record ONLY one app's audio (e.g., game only, no Discord)?** In Scene 3, mute `Desktop Audio`, unmute `Single App Audio (Optional)`, double-click it, and pick your app.
+- **Accidentally messed up OBS settings?** Run **`obs-setup`** in terminal to restore the clean `Studio_HQ_Small` + `Studio_Easy` setup instantly (`obs-setup --status` shows your active encoder & folder).
+
+---
+
+## 3. Wallpapers & Material You Theming (`Alt + L`)
+
+- **Open Picker:** Press **`Alt + L`** (or run `wallpicker`). Pressing `Alt + L` again closes it cleanly.
+- **Remembers Your Spot:** Automatically reopens in the exact folder (`All` or a specific folder) and centers on your active wallpaper (works for static images, GIFs, and animated WebPs).
+- **Switch Folders:** Click **`Folder: <name> ▾`** for a dropdown menu with counts, or press **`Tab` / `Shift+Tab`**.
+- **Search:** Just start typing anywhere (or press `/` first if your search starts with `d`).
+- **Apply & Theme Sync:**
+  - Press **`Enter`** (or click a card) to apply with a circular ripple (`awww`) + automatic native Android Material You (`matugen`) theming across **COSMIC**, **MoreWaita 3D folders**, **GTK**, **Kitty**, **Rofi**, and **VS Code**.
+  - **4 Live Color Swatch Dots (Bottom Bar):** Shows all 4 native extracted Material You colors for the focused wallpaper. **Dot 1 (`Auto`)** is selected by default; **single-click any dot** (or press **`Alt+1..4`**) to apply immediately with that color **and remember it** (`~/.config/cosmic-wallpicker/wallpaper_colors.json`). Next time you pick that wallpaper, your chosen color auto-applies in O(1) time! Click Dot 1 (`Auto`) again to clear the override.
+  - **Silver / Charcoal / Off Modes:** Monochrome & muted wallpapers automatically choose Silver (`scheme-monochrome`) or Charcoal (`scheme-neutral`) with brushed-silver 3D folders. Override anytime via the `Theme` pill or `theme-silver`, `theme-charcoal`, `theme-auto`, `theme-sync <image> [--index 0..3]`.
+- **Hardware-Agnostic Upscaler (`Ctrl + U` or `Upscale 4K`):**
+  - Auto-detects your GPU/VRAM/battery: **High-end dGPU (≥8 GB on AC)** → `realesrgan-x4plus` (max photo detail) · **Mid dGPU (GTX 1650) / Battery** → `realesr-animevideov3` (~4s, ~0 idle battery) · **iGPU-only** → desktop-safe `-t 200` · **CPU-only / VM** → fast Pillow Lanczos fallback.
+  - Handles **both static images (→ 4K WebP) and animated GIFs (→ HD animated WebP with live progress & playback)**, skips images already crisp, migrates remembered colors, and safely deletes the low-res original after verification.
+- **Filter & Batch-Delete Manager (`D`):**
+  - Press **`D`** in WallPicker to filter by any combination of **Folder**, **Static / Animated**, **Min/Max Size (MB)**, **Min/Max Width**, **Min/Max Height**, and **Sort**.
+  - Multi-select like a file browser (**Click**, **`Ctrl+Click`**, **`Shift+Click`**, **`Ctrl+A`**), then press **`D`** / **`Del`** → confirm in the safety popup to delete & refresh the carousel.
+
+---
+
+## 4. Clipboard, Screenshots & Terminal UX
+
+- **Clipboard Popup (`Super + V` / `cosmic-clip`):** True Wayland layer-shell Material 3 popup with live wallpaper art header (`wl-clip-persist` + `cliphist`).
+  - **`Enter`** = auto-paste (`ydotool`) · **`Shift+Enter`** = terminal paste (`Ctrl+Shift+V`) · **`Ctrl+Enter`** = copy only · **`Alt+1..9`** = quick paste · **`Tab`** = filter · **`Ctrl+P`** = pin · **`Del`** = delete.
+- **Screenshots (`Print` / `Super + Print`):** Instant Flameshot capture via `cosmic-screenshot-wrap` (single-MIME raw PNG to `wl-copy` in ~15 ms with zero clipboard stall; press **`Enter`** to accept & copy).
+- **Kitty / Zsh Live Autocomplete:** Typing shows a clean green live history dropdown (`↓`/`↑`/`Tab` navigate, **`Ctrl+↑`/`Ctrl+↓`** step through full chronological history, **`Ctrl+R`** opens full fuzzy `fzf` history).
+
+---
+
+## 5. Battery, Power, Refresh Rate, CPU Turbo & GPU
+
+### What Happens Automatically When You Unplug vs. Plug In
+| Subsystem | On Battery | On AC (Non-Home Wi-Fi) | On AC (Home Wi-Fi List) |
+|---|---|---|---|
+| **Display Refresh Rate** | **`60 Hz`** | **`144 Hz`** | **`60 Hz`** (if in `add-wifi` list) |
+| **Intel CPU Turbo Boost** | **Always OFF** (`≤2.3 GHz`) | **ON** (`up to 4.5 GHz`) | **OFF** (if in `add-wifi-cpu` list) |
+| **ASUS / ACPI Profile** | **`LowPower`** (`EPP=power`) | **`Performance`** (`EPP=performance`) | `Performance` |
+| **NVIDIA GTX 1650** | **`suspended` (~0 W)** *(HDMI unplugged)* | Active if HDMI/game uses it; else `suspended` | Same |
+| **Battery Charge Limit** | — | Stops charging at **`80%`** (`asusd`) | Stops at **`80%`** |
+| **Weekly Auto-Cleaner** | **Skipped on battery** | Runs weekly on AC only | Runs weekly on AC only |
+
+### Power & Hardware Commands
+- **Refresh Rate (independent Wi-Fi list):** `add-wifi` · `remove-wifi "<SSID>"` · `refresh-status` · `hz60` · `hz144`
+- **Intel CPU Turbo (independent Wi-Fi list, no sudo):** `add-wifi-cpu` · `remove-wifi-cpu "<SSID>"` · `turbo` / `turbo-status` · `turbo-on` · `turbo-off`
+- **GPU Mode (EnvyControl + RTD3):** `gpu-status` · `hybrid` · `integrated` · `dedicated`
+- **Touchpad:** `touchpad-auto` (`DisabledOnExternalMouse`, default) · `touchpad-off` · `touchpad-on`
+
+---
+
+## 6. Audio Control (Dual Output & Per-App Routing)
+
+- **`audio-status`** — Show active audio outputs & running app streams
+- **`audio-dual-on`** / **`audio-dual-off`** — Send the exact same audio to wired earphones + Bluetooth earbuds simultaneously (zero extra packages, pure PipeWire combine sink)
+- **`audio-route <app> <sink>`** — Send one app (e.g. Spotify) to one output and another app (e.g. game) to another
+- **Visual Tools:** Open **`qpwgraph`** (visual cable patchbay) or **`pwvucontrol`** (modern PipeWire mixer)
+
+---
+
+## 7. Optional Gaming Setup (`--gaming` / `install-gaming.sh`)
+
+Prompted once on first `bootstrap.sh` run (or run `~/my-rig/install-gaming.sh` anytime):
+- **Installed Stack:** `cachyos-gaming-meta` (`proton-cachyos-slr`, `wine-cachyos-opt`, `umu-launcher`, `winetricks`, `protontricks`, 32/64-bit Vulkan & audio libs), `steam`, `heroic-games-launcher`, `faugus-launcher` (minimalist runner for standalone `.exe` games), `gamescope`, `mangohud` + `lib32-mangohud`, `protonup-qt`, `ludusavi-bin`, and `/etc/sysctl.d/99-gaming.conf` (`vm.max_map_count=2147483642`).
+- **Steam / Heroic / Faugus Launch Options:**
+  - Normal gaming on GTX 1650: `game-auto-gpu %command%`
+  - With FPS/Temp HUD: `MANGOHUD=1 game-auto-gpu %command%`
+  - With OBS Game Capture: `obs-gamecapture game-auto-gpu %command%`
+- **MangoHud:** Ultra-compact single-row top-left HUD (`FPS + 1% Low`, `ms`, `GPU % / °C / VRAM`, `CPU % / °C`, `RAM`) — toggle anytime with **`RightShift + F12`**.
+- **Game Save Backups (`ludusavi-configure`):** Dark theme, `zstd` compressed (3 snapshots, store screenshots excluded) saved to `~/Shared_Storage/000-backup/ludusavi`.
+
+---
+
+## 8. Browser, Maintenance & Self-Diagnostics
+
+- **Brave Browser:** Run `brave-apply-config` anytime to re-sync your 4 GitHub extensions, VA-API flags, and sanitized UI defaults (managed policies in `/etc/brave/policies/managed/` keep bloat off and 14 Web Store extensions synced automatically).
+- **Safe Weekly Cleaner:** Runs automatically on AC every week (`cosmic-clean-user.timer`, `paccache.timer`, `btrfs-dedup.timer`). Run **`clean-preview`** (dry-run) or **`clean-system`** manually anytime.
+- **Shared Runtimes & Duplicate Auditor:** Gradle & `uv` share system JDK/Python automatically; run **`runtime-audit`** anytime to inspect/remove duplicate JDK/Node/Python/CLI copies interactively.
+- **Self-Documenting Diagnostics:** If anything ever behaves unexpectedly, run **`system-explain --full`** (or point any AI to [SYSTEM_NOTES.md](SYSTEM_NOTES.md) / [AGENTS.md](AGENTS.md)) for an instant live health dump and the full rationale behind every tweak.
