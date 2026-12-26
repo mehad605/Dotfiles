@@ -4,6 +4,7 @@ COSMIC WallPicker — Fast Material 3 & Skewed Parallelogram (skwd-wall style)
 Wallpaper Selector for COSMIC Desktop (cosmic-bg).
 """
 
+import atexit
 import colorsys
 import hashlib
 import json
@@ -12,6 +13,7 @@ import random
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -494,6 +496,12 @@ class UpscaleTask(QRunnable):
         tmp_png = None
         try:
             src = Path(self.src_path)
+            with Image.open(src) as sim:
+                sw, sh = sim.size
+            if sw >= 2560 or sh >= 1440:
+                self.signals.finished.emit(False, "", f"Already crisp ({sw}×{sh}) — no upscaling needed")
+                return
+
             stem = src.stem
             if not stem.endswith("-4k"):
                 out_path = src.with_name(f"{stem}-4k.webp")
@@ -509,6 +517,7 @@ class UpscaleTask(QRunnable):
                     "-i", str(src),
                     "-o", tmp_png,
                     "-n", "realesrgan-x4plus",
+                    "-t", "256",
                     "-g", "1",
                     "-f", "png",
                 ],
@@ -516,6 +525,7 @@ class UpscaleTask(QRunnable):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
+                timeout=90,
             )
             if res.returncode != 0 or not os.path.exists(tmp_png):
                 self.signals.finished.emit(False, "", "Upscale failed")
@@ -1517,6 +1527,12 @@ class WallPickerWindow(QWidget):
                 return True
         return super().eventFilter(obj, event)
 
+    def closeEvent(self, event) -> None:
+        self.carousel._stop_active_movie()
+        QThreadPool.globalInstance().clear()
+        super().closeEvent(event)
+        QApplication.quit()
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         mods = event.modifiers()
@@ -1555,14 +1571,49 @@ class WallPickerWindow(QWidget):
             super().keyPressEvent(event)
 
 
+PID_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "cosmic-wallpicker.pid"
+
+
+def _toggle_existing_instance() -> bool:
+    if PID_FILE.exists():
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            if pid > 1 and pid != os.getpid():
+                cmd = Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="ignore")
+                if "wallpicker.py" in cmd:
+                    os.kill(pid, signal.SIGTERM)
+                    PID_FILE.unlink(missing_ok=True)
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def _cleanup_pid() -> None:
+    try:
+        if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            PID_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def main() -> int:
+    if _toggle_existing_instance():
+        return 0
+
+    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    atexit.register(_cleanup_pid)
+
     app = QApplication(sys.argv)
     app.setApplicationName("cosmic-wallpicker")
     wall_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     win = WallPickerWindow(wall_dir)
     win.show()
     win.carousel.setFocus()
-    return app.exec()
+    rc = app.exec()
+    _cleanup_pid()
+    # Force-exit cleanly so background Qt thumbnail threads never keep wallpicker lingering in RAM
+    os._exit(rc)
 
 
 if __name__ == "__main__":
