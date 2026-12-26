@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Instant, Zero-Monitor-Picker, Cursor-Aware Wayland Screenshot Engine (COSMIC)
+# Zero-Monitor-Picker, Cursor-Aware Wayland Screenshot Engine (COSMIC)
 #
-# Modes:
-#   Print         -> cosmic-screenshot-wrap area    : Familiar Flameshot UI opened DIRECTLY on your cursor's monitor (skips monitor picker!)
-#   Super + Print -> cosmic-screenshot-wrap monitor : Instant full capture of the monitor under your mouse cursor
-#   Alt + Print   -> cosmic-screenshot-wrap all     : Instant full capture of ALL monitors combined
+# All 3 shortcuts let you edit/annotate BEFORE pressing Enter to copy & save
+# (or Esc to cancel), with ZERO monitor-picker popups:
 #
-# How it achieves the best of both worlds on Wayland:
-#   - Auto-detects the exact monitor under your physical mouse cursor (~80ms via
-#     invisible GtkLayerShell enter-notify probe; falls back to active output).
-#   - Passes `-n <qt_index> --edit --raw` to `flameshot screen` so Flameshot's
-#     own multi-monitor picker is bypassed and Flameshot opens straight on your
-#     cursor's monitor with all its familiar annotation tools!
-#   - Pipes single-MIME `wl-copy --type image/png` (~15ms, zero wl-clip-persist stall).
+#   Print         -> cosmic-screenshot-wrap area    : Flameshot directly on cursor monitor (drag region + edit + Enter)
+#   Super + Print -> cosmic-screenshot-wrap monitor : Flameshot directly on cursor monitor with WHOLE monitor pre-selected (edit + Enter)
+#   Alt + Print   -> cosmic-screenshot-wrap all     : Both/all monitors combined in Flameshot-style editor (edit + Enter)
 # =============================================================================
 
 set -uo pipefail
@@ -32,12 +26,11 @@ mkdir -p "$SAVE_DIR"
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 SAVE_FILE="$SAVE_DIR/${STAMP}.png"
 
-# Prints "<OUTPUT_NAME> <QT_SCREEN_INDEX>" for whichever monitor holds the mouse cursor
+# Prints "<OUTPUT_NAME> <QT_SCREEN_INDEX> <WIDTH> <HEIGHT>" for whichever monitor holds the mouse cursor
 detect_cursor_info() {
-  python3 - <<'PY'
+  python3 - 2>/dev/null <<'PY'
 import re, subprocess, sys
 
-# 1. Read enabled Wayland outputs & geometry from cosmic-randr (strip ANSI escapes)
 outputs = []
 try:
     raw = subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=2)
@@ -63,19 +56,20 @@ except Exception:
 if not outputs:
     sys.exit(0)
 if len(outputs) == 1:
-    print(f"{outputs[0]['name']} 0")
+    o = outputs[0]
+    print(f"{o['name']} 0 {o['w']} {o['h']}")
     sys.exit(0)
 
 def match_output(gx, gy, gw, gh):
     for o in outputs:
         if o["x"] == gx and o["y"] == gy:
-            return o["name"]
+            return o
     for o in outputs:
         if o["w"] == gw and o["h"] == gh:
-            return o["name"]
+            return o
     return None
 
-picked_name = None
+picked = None
 picked_geo = None
 try:
     import gi
@@ -129,10 +123,9 @@ try:
 
         if hit[0]:
             picked_geo = hit[0]
-            picked_name = match_output(*hit[0])
+            picked = match_output(*hit[0])
 
-        # Fallback: NULL-monitor layer surface (compositor's active/focused output)
-        if not picked_name:
+        if not picked:
             w0 = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
             w0.set_default_size(1, 1)
             w0.set_app_paintable(True)
@@ -151,14 +144,14 @@ try:
                 if m:
                     g = m.get_geometry()
                     picked_geo = (g.x, g.y, g.width, g.height)
-                    picked_name = match_output(*picked_geo)
+                    picked = match_output(*picked_geo)
             w0.destroy()
 except Exception:
     pass
 
-picked_name = picked_name or outputs[0]["name"]
+picked = picked or outputs[0]
 
-# 2. Map picked_name -> exact Qt6 QGuiApplication.screens() index so `flameshot screen -n <idx>` always matches!
+# Map picked output -> exact Qt6 QGuiApplication.screens() index for `flameshot screen -n <idx>`
 qt_idx = 0
 try:
     from PyQt6.QtGui import QGuiApplication
@@ -166,11 +159,11 @@ try:
     screens = qapp.screens()
     found_qt = None
     for idx, s in enumerate(screens):
-        if s.name() == picked_name:
+        if s.name() == picked["name"]:
             found_qt = idx
             break
     if found_qt is None and picked_geo is not None:
-        gx, gy, gw, gh = picked_geo
+        gx, gy, _gw, _gh = picked_geo
         for idx, s in enumerate(screens):
             sg = s.geometry()
             if sg.x() == gx and sg.y() == gy:
@@ -179,133 +172,68 @@ try:
     if found_qt is not None:
         qt_idx = found_qt
 except Exception:
-    # Fallback: sort outputs by x position (matches Wayland/Qt order)
     for idx, o in enumerate(sorted(outputs, key=lambda item: (item["x"], item["y"]))):
-        if o["name"] == picked_name:
+        if o["name"] == picked["name"]:
             qt_idx = idx
             break
 
-print(f"{picked_name} {qt_idx}")
+print(f"{picked['name']} {qt_idx} {picked['w']} {picked['h']}")
 PY
 }
 
-notify_shot() {
-  local title="$1"
-  local file="$2"
-  local target_out="${3:-ALL}"
-
-  # Subtle shutter click (non-blocking)
-  if [ -f /usr/share/sounds/freedesktop/stereo/camera-shutter.oga ] && command -v pw-play >/dev/null 2>&1; then
-    pw-play --volume 0.35 /usr/share/sounds/freedesktop/stereo/camera-shutter.oga >/dev/null 2>&1 &
-  fi
-
-  # Crisp 110ms camera flash on the exact captured monitor(s) (non-blocking)
-  python3 - "$target_out" >/dev/null 2>&1 <<'PY' &
-import re, subprocess, sys
-target = sys.argv[1]
-try:
-    import gi
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("Gdk", "3.0")
-    gi.require_version("GtkLayerShell", "0.1")
-    from gi.repository import Gtk, Gdk, GLib, GtkLayerShell
-
-    target_geo = None
-    if target != "ALL":
-        raw = re.sub(r"\x1b\[[0-9;]*m", "", subprocess.check_output(["cosmic-randr", "list"], stderr=subprocess.DEVNULL, text=True, timeout=1))
-        cur = None
-        for ln in raw.splitlines():
-            m = re.match(r"^(\S+)\s+\(enabled\)", ln.strip())
-            if m:
-                cur = m.group(1)
-            elif cur == target:
-                mp = re.search(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", ln)
-                if mp:
-                    target_geo = (int(mp.group(1)), int(mp.group(2)))
-                    break
-
-    disp = Gdk.Display.get_default()
-    wins = []
-    alpha = [0.28]
-    for i in range(disp.get_n_monitors()):
-        mon = disp.get_monitor(i)
-        g = mon.get_geometry()
-        if target_geo is not None and (g.x, g.y) != target_geo:
-            continue
-        w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
-        w.set_app_paintable(True)
-        vis = w.get_screen().get_rgba_visual()
-        if vis:
-            w.set_visual(vis)
-        w.connect("draw", lambda wid, cr: (cr.set_operator(1), cr.set_source_rgba(1, 1, 1, alpha[0]), cr.paint(), True)[-1])
-        GtkLayerShell.init_for_window(w)
-        GtkLayerShell.set_layer(w, GtkLayerShell.Layer.OVERLAY)
-        GtkLayerShell.set_monitor(w, mon)
-        GtkLayerShell.set_keyboard_mode(w, GtkLayerShell.KeyboardMode.NONE)
-        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
-            GtkLayerShell.set_anchor(w, edge, True)
-        GtkLayerShell.set_exclusive_zone(w, -1)
-        w.show_all()
-        wins.append(w)
-
-    if not wins:
-        sys.exit(0)
-
-    def step():
-        alpha[0] -= 0.055
-        if alpha[0] <= 0.01:
-            Gtk.main_quit()
-            return False
-        for w in wins:
-            w.queue_draw()
-        return True
-
-    GLib.timeout_add(18, step)
-    Gtk.main()
-except Exception:
-    pass
-PY
-
-  if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Screenshot" -t 2400 -i camera-photo "$title" "Copied & saved: $(basename "$file")" 2>/dev/null || true
+copy_and_save() {
+  local src_png="$1"
+  local title="$2"
+  if [ -s "$src_png" ] && head -c 4 "$src_png" | grep -q $'\x89PNG'; then
+    wl-copy --type image/png < "$src_png"
+    cp -f "$src_png" "$SAVE_FILE"
+    if command -v notify-send >/dev/null 2>&1; then
+      notify-send -a "Screenshot" -t 2200 -i camera-photo "$title" "Copied & saved: $(basename "$SAVE_FILE")" 2>/dev/null || true
+    fi
   fi
 }
 
 case "$MODE" in
   all|full)
-    if grim "$SAVE_FILE" 2>/dev/null && [ -s "$SAVE_FILE" ]; then
-      wl-copy --type image/png < "$SAVE_FILE"
-      notify_shot "Full screenshot copied (All monitors)" "$SAVE_FILE" "ALL"
+    TMP_RAW="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-all-raw-XXXXXX.png")"
+    TMP_OUT="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-all-out-XXXXXX.png")"
+    trap 'rm -f "$TMP_RAW" "$TMP_OUT"' EXIT
+    grim "$TMP_RAW" 2>/dev/null || exit 1
+    [ -s "$TMP_RAW" ] || exit 1
+    if [ -f "$HOME/.local/share/cosmic-screenshot/dual_edit.py" ]; then
+      if python3 "$HOME/.local/share/cosmic-screenshot/dual_edit.py" "$TMP_RAW" "$TMP_OUT" 2>/dev/null; then
+        copy_and_save "$TMP_OUT" "Full screenshot copied (All monitors)"
+      fi
+    else
+      copy_and_save "$TMP_RAW" "Full screenshot copied (All monitors)"
     fi
     ;;
 
   monitor|screen)
-    read -r OUT _QT_IDX <<< "$(detect_cursor_info)"
-    if [ -n "${OUT:-}" ]; then
-      grim -o "$OUT" "$SAVE_FILE" 2>/dev/null
+    read -r OUT QT_IDX MON_W MON_H <<< "$(detect_cursor_info)"
+    TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-mon-XXXXXX.png")"
+    trap 'rm -f "$TMP_PNG"' EXIT
+    # Open Flameshot directly on cursor monitor with the ENTIRE monitor pre-selected -> edit or hit Enter!
+    if [ -n "${QT_IDX:-}" ] && [ -n "${MON_W:-}" ] && [ "${MON_W:-0}" -gt 0 ]; then
+      XDG_CURRENT_DESKTOP=Sway flameshot screen -n "$QT_IDX" --edit --region "${MON_W}x${MON_H}+0+0" --raw > "$TMP_PNG" 2>/dev/null || true
+    elif [ -n "${QT_IDX:-}" ]; then
+      XDG_CURRENT_DESKTOP=Sway flameshot screen -n "$QT_IDX" --edit --raw > "$TMP_PNG" 2>/dev/null || true
     else
-      grim "$SAVE_FILE" 2>/dev/null
+      XDG_CURRENT_DESKTOP=Sway flameshot gui --raw > "$TMP_PNG" 2>/dev/null || true
     fi
-    if [ -s "$SAVE_FILE" ]; then
-      wl-copy --type image/png < "$SAVE_FILE"
-      notify_shot "Monitor screenshot copied (${OUT:-active})" "$SAVE_FILE" "${OUT:-ALL}"
-    fi
+    copy_and_save "$TMP_PNG" "Monitor screenshot copied (${OUT:-active})"
     ;;
 
   area|*)
-    read -r _OUT QT_IDX <<< "$(detect_cursor_info)"
-    TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-XXXXXX.png")"
+    read -r OUT QT_IDX _W _H <<< "$(detect_cursor_info)"
+    TMP_PNG="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cosmic-shot-area-XXXXXX.png")"
     trap 'rm -f "$TMP_PNG"' EXIT
-    # Pre-select cursor's Qt screen index (-n) + --edit -> opens familiar Flameshot UI
-    # directly on that monitor and SKIPS Flameshot's multi-monitor picker completely!
+    # Open Flameshot directly on cursor monitor (zero monitor picker) -> drag + edit + Enter!
     if [ -n "${QT_IDX:-}" ]; then
       XDG_CURRENT_DESKTOP=Sway flameshot screen -n "$QT_IDX" --edit --raw > "$TMP_PNG" 2>/dev/null || true
     else
       XDG_CURRENT_DESKTOP=Sway flameshot gui --raw > "$TMP_PNG" 2>/dev/null || true
     fi
-    if [ -s "$TMP_PNG" ] && head -c 4 "$TMP_PNG" | grep -q $'\x89PNG'; then
-      wl-copy --type image/png < "$TMP_PNG"
-      cp -f "$TMP_PNG" "$SAVE_FILE"
-    fi
+    copy_and_save "$TMP_PNG" "Area screenshot copied (${OUT:-active})"
     ;;
 esac
